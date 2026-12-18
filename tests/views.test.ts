@@ -30,7 +30,9 @@ describe('ProxiesView', () => {
       if (call.path === '/proxies') return { body: { proxies: structuredClone(proxies) } }
       if (call.path === '/configs') return { body: { mode: 'rule', 'log-level': 'info' } }
       if (call.path === '/providers/proxies') return { body: { providers: {} } }
-      if (call.path === '/group/Proxy/delay') return { body: { JP: 120, HK: 95 } }
+      if (call.path === '/proxies/JP/delay') return { body: { delay: 120 } }
+      if (call.path === '/proxies/HK/delay') return { body: { delay: 95 } }
+      if (call.path === '/proxies/Auto/delay') return { status: 504, body: { message: 'Timeout' } }
       return undefined
     })
   }
@@ -80,7 +82,9 @@ describe('ProxiesView', () => {
     const wrapper = mount(ProxiesView)
     await flushPromises()
     const autoNodes = wrapper.findAll('.group')[0].findAll('.node')
-    expect(autoNodes.every((n) => n.attributes('disabled') !== undefined)).toBe(true)
+    expect(autoNodes.every((n) => n.attributes('aria-disabled') === 'true')).toBe(true)
+    await autoNodes[0].trigger('click')
+    await flushPromises()
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
@@ -92,10 +96,26 @@ describe('ProxiesView', () => {
     await proxyGroup.find('.group-header').trigger('click')
     await proxyGroup.find('.group-header button').trigger('click')
     await flushPromises()
-    const test = calls.find((c) => c.path === '/group/Proxy/delay')!
-    expect(test.search.get('url')).toBe('https://www.gstatic.com/generate_204')
+    const tested = calls.filter((c) => c.path.endsWith('/delay')).map((c) => c.path).sort()
+    expect(tested).toEqual(['/proxies/Auto/delay', '/proxies/HK/delay', '/proxies/JP/delay'])
+    expect(calls.find((c) => c.path === '/proxies/JP/delay')!.search.get('url')).toBe('https://www.gstatic.com/generate_204')
     expect(proxyGroup.text()).toContain('95 ms')
     expect(proxyGroup.text()).toContain('120 ms')
+    // A node that times out says so instead of going back to 测速.
+    const auto = proxyGroup.findAll('.node').find((n) => n.find('.node-name').text() === 'Auto')!
+    expect(auto.find('.node-delay').text()).toBe('超时')
+  })
+
+  it('tests a single node inside an automatic group', async () => {
+    const calls = controller()
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const autoGroup = wrapper.findAll('.group')[0]
+    const jp = autoGroup.findAll('.node').find((n) => n.find('.node-name').text() === 'JP')!
+    await jp.find('.node-delay').trigger('click')
+    await flushPromises()
+    expect(calls.some((c) => c.path === '/proxies/JP/delay')).toBe(true)
+    expect(jp.find('.node-delay').text()).toBe('120 ms')
   })
 })
 

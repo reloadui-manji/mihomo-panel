@@ -5,6 +5,7 @@ import { api, type Mode, type Proxy, type ProxyProvider } from '../api/mihomo'
 import ProxyGroupCard from '../components/ProxyGroupCard.vue'
 import { settings } from '../composables/settings'
 import { attempt, toast } from '../composables/toast'
+import { ApiError } from '../api/client'
 import { formatBytes, lastDelay } from '../format'
 
 const proxies = ref<Record<string, Proxy>>({})
@@ -75,25 +76,62 @@ async function select(group: Proxy, name: string) {
   if (ok) group.now = name
 }
 
+/** How many single-node tests run at once when testing a group. */
+const CONCURRENCY = 8
+
+/**
+ * Test every member one by one (a few at a time) so results show up as they
+ * arrive. mihomo's group test only answers when the slowest node is done,
+ * which with a big subscription looks like nothing is happening.
+ */
 async function testGroup(group: Proxy) {
+  if (testingGroups.has(group.name)) return
   testingGroups.add(group.name)
+  const names = [...new Set(group.all ?? [])]
+  let next = 0
+  let reached = 0
+  let unreachable = ''
+  const worker = async () => {
+    while (next < names.length) {
+      const result = await testNode(names[next++])
+      if (result === true) reached++
+      else if (result) unreachable = result
+    }
+  }
   try {
-    const result = await api.groupDelay(group.name, settings.testUrl, settings.testTimeout)
-    for (const name of group.all ?? []) measured[name] = result[name] ?? 0
-  } catch (error) {
-    toast(`${group.name} 测速失败：${error instanceof Error ? error.message : error}`, 'error')
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, names.length) }, worker))
+    if (unreachable) toast(unreachable, 'error')
+    else if (names.length && !reached) toast(`${group.name} 的节点全部超时，可以在配置页换个测速地址或调大超时`, 'error')
+    // Automatic groups pick a node from the new results; show their choice.
+    if (group.type !== 'Selector') await refreshProxies()
   } finally {
     testingGroups.delete(group.name)
   }
 }
 
-async function testNode(name: string) {
-  if (testingNodes.has(name)) return
+/** Reload proxy state without dropping latencies measured on this page. */
+async function refreshProxies() {
+  try {
+    proxies.value = (await api.proxies()).proxies
+  } catch {
+    // Keep what is shown; the next full refresh will retry.
+  }
+}
+
+/**
+ * Test one node. Returns true when it answered, an error message when the
+ * controller itself can't be reached, and false when the node timed out.
+ */
+async function testNode(name: string): Promise<boolean | string> {
+  if (testingNodes.has(name)) return false
   testingNodes.add(name)
   try {
-    measured[name] = (await api.proxyDelay(name, settings.testUrl, settings.testTimeout)).delay
-  } catch {
-    measured[name] = 0
+    const { delay } = await api.proxyDelay(name, settings.testUrl, settings.testTimeout)
+    measured[name] = delay > 0 ? delay : -1
+    return delay > 0
+  } catch (error) {
+    measured[name] = -1
+    return error instanceof ApiError && error.status === 0 ? error.message : false
   } finally {
     testingNodes.delete(name)
   }

@@ -22,8 +22,15 @@ export function formatDuration(since: string, now = Date.now()): string {
 }
 
 /** CSS class for a latency value: 0 means untested or failed. */
+/** Latency label: milliseconds, 超时 for a failed test (negative), 测速 when untested. */
+export function delayText(delay: number | undefined): string {
+  if (!delay) return '测速'
+  return delay < 0 ? '超时' : `${delay} ms`
+}
+
 export function delayClass(delay: number | undefined): string {
   if (!delay) return 'delay-none'
+  if (delay < 0) return 'delay-bad'
   if (delay < 200) return 'delay-good'
   if (delay < 500) return 'delay-ok'
   return 'delay-bad'

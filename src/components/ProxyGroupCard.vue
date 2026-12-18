@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Proxy } from '../api/mihomo'
-import { delayClass } from '../format'
+import { delayClass, delayText } from '../format'
 
 const props = defineProps<{
   group: Proxy
@@ -25,7 +25,10 @@ const selectable = computed(() => props.group.type === 'Selector')
 const members = computed(() => {
   const names = [...(props.group.all ?? [])]
   if (!props.sortByDelay) return names
-  const rank = (name: string) => props.delayOf(name) || Number.MAX_SAFE_INTEGER
+  const rank = (name: string) => {
+    const delay = props.delayOf(name)
+    return delay > 0 ? delay : delay < 0 ? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER - 1
+  }
   return names.sort((a, b) => rank(a) - rank(b))
 })
 
@@ -50,7 +53,7 @@ const TYPE_LABELS: Record<string, string> = {
       </div>
       <div class="now">
         <span class="now-name">{{ group.now || '—' }}</span>
-        <span v-if="group.now" :class="delayClass(nowDelay)">{{ nowDelay ? `${nowDelay} ms` : '' }}</span>
+        <span v-if="group.now && nowDelay" :class="delayClass(nowDelay)">{{ delayText(nowDelay) }}</span>
         <button class="small" :disabled="testing" @click.stop="emit('test')">{{ testing ? '测速中…' : '测速' }}</button>
         <span class="chevron" :class="{ open }">›</span>
       </div>
@@ -61,8 +64,8 @@ const TYPE_LABELS: Record<string, string> = {
         v-for="name in members"
         :key="name"
         class="node"
-        :class="{ current: name === group.now, selectable }"
-        :disabled="!selectable"
+        :class="{ current: name === group.now, selectable, locked: !selectable }"
+        :aria-disabled="!selectable"
         :title="selectable ? `切换到 ${name}` : '此类型的组由 mihomo 自动选择'"
         @click="emit('select', name)"
       >
@@ -77,7 +80,7 @@ const TYPE_LABELS: Record<string, string> = {
             title="单独测速"
             @click.stop="emit('testNode', name)"
           >
-            {{ testingNodes.has(name) ? '…' : delayOf(name) ? `${delayOf(name)} ms` : '测速' }}
+            {{ testingNodes.has(name) ? '…' : delayText(delayOf(name)) }}
           </span>
         </span>
       </button>
@@ -152,9 +155,18 @@ const TYPE_LABELS: Record<string, string> = {
   white-space: normal;
 }
 
-.node:disabled {
-  opacity: 1;
+/* Automatic groups: the node isn't selectable, but its latency still is testable. */
+.node.locked {
   cursor: default;
+}
+
+.node.locked:hover:not(:disabled) {
+  border-color: transparent;
+  color: inherit;
+}
+
+.node.locked.current:hover:not(:disabled) {
+  border-color: var(--accent);
 }
 
 .node.current {
