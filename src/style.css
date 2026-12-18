@@ -44,6 +44,11 @@
   box-sizing: border-box;
 }
 
+html {
+  /* Keep the scrollbar's space so the layout doesn't shift when a page gets shorter. */
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
 }
@@ -172,7 +177,7 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 1280px;
+  width: 100%;
 }
 
 .page-header {

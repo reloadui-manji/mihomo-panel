@@ -66,8 +66,8 @@ function rule(c: Connection): string {
   return c.rulePayload ? `${c.rule}(${c.rulePayload})` : c.rule
 }
 
-/** Devices that have connections now, busiest first; keeps the chosen one listed. */
-const sources = computed(() => {
+/** Devices that have connections now, in IP order; keeps the chosen one listed. */
+const liveSources = computed(() => {
   const counts = new Map<string, number>()
   for (const c of rows.value) {
     const ip = c.metadata.sourceIP
@@ -76,8 +76,21 @@ const sources = computed(() => {
   if (source.value && !counts.has(source.value)) counts.set(source.value, 0)
   return [...counts.entries()]
     .map(([ip, count]) => ({ ip, count }))
-    .sort((a, b) => b.count - a.count || a.ip.localeCompare(b.ip, undefined, { numeric: true }))
+    .sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true }))
 })
+
+/**
+ * The live list changes every second; while the dropdown is open, show a
+ * frozen copy so the options don't move under the pointer.
+ */
+const frozenSources = shallowRef<{ ip: string; count: number }[] | null>(null)
+const sources = computed(() => frozenSources.value ?? liveSources.value)
+function freezeSources() {
+  frozenSources.value = liveSources.value
+}
+function releaseSources() {
+  frozenSources.value = null
+}
 
 const fromSource = computed(() =>
   source.value ? rows.value.filter((c) => c.metadata.sourceIP === source.value) : rows.value,
@@ -137,7 +150,15 @@ async function closeAll() {
         <span class="muted count">{{ source ? `${fromSource.length} / ${rows.length}` : rows.length }}</span>
       </h1>
       <div class="toolbar">
-        <select v-model="source" title="按来源设备筛选">
+        <select
+          v-model="source"
+          class="source-select"
+          title="按来源设备筛选"
+          @focus="freezeSources"
+          @mousedown="freezeSources"
+          @blur="releaseSources"
+          @change="releaseSources"
+        >
           <option value="">全部设备</option>
           <option v-for="s in sources" :key="s.ip" :value="s.ip">{{ s.ip }}（{{ s.count }}）</option>
         </select>
@@ -159,34 +180,34 @@ async function closeAll() {
       <p v-if="status !== 'open' && !rows.length" class="empty">正在连接…</p>
       <p v-else-if="!visible.length" class="empty">没有连接</p>
       <div v-else class="table-wrap">
-        <table class="stack-table">
+        <table class="stack-table conn-table">
           <thead>
             <tr>
-              <th>主机</th>
-              <th class="col-wide">类型</th>
-              <th>规则</th>
-              <th>链路</th>
-              <th>↓ 速度</th>
-              <th>↑ 速度</th>
-              <th class="col-wide">↓ 流量</th>
-              <th class="col-wide">↑ 流量</th>
-              <th class="col-wide">时长</th>
-              <th>来源</th>
-              <th></th>
+              <th class="w-host">主机</th>
+              <th class="col-wide w-type">类型</th>
+              <th class="w-rule">规则</th>
+              <th class="w-chain">链路</th>
+              <th class="w-num">↓ 速度</th>
+              <th class="w-num">↑ 速度</th>
+              <th class="col-wide w-num">↓ 流量</th>
+              <th class="col-wide w-num">↑ 流量</th>
+              <th class="col-wide w-time">时长</th>
+              <th class="w-source">来源</th>
+              <th class="w-action"></th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="c in shown" :key="c.id">
               <td class="host stack-title" :title="host(c)">{{ host(c) }}</td>
               <td class="col-wide" data-label="类型"><span class="badge">{{ c.metadata.network }}</span> <span class="muted">{{ c.metadata.type }}</span></td>
-              <td data-label="规则">{{ rule(c) }}</td>
-              <td data-label="链路">{{ chain(c) }}</td>
+              <td data-label="规则" :title="rule(c)">{{ rule(c) }}</td>
+              <td data-label="链路" :title="chain(c)">{{ chain(c) }}</td>
               <td data-label="↓ 速度">{{ formatSpeed(c.downSpeed) }}</td>
               <td data-label="↑ 速度">{{ formatSpeed(c.upSpeed) }}</td>
               <td class="col-wide" data-label="↓ 流量">{{ formatBytes(c.download) }}</td>
               <td class="col-wide" data-label="↑ 流量">{{ formatBytes(c.upload) }}</td>
               <td class="col-wide muted" data-label="时长">{{ formatDuration(c.start, now) }}</td>
-              <td data-label="来源">
+              <td data-label="来源" :title="c.metadata.process ? `${c.metadata.sourceIP} ${c.metadata.process}` : c.metadata.sourceIP">
                 <button class="link" title="只看这台设备" @click="source = c.metadata.sourceIP">
                   {{ c.metadata.sourceIP }}
                 </button>
@@ -231,9 +252,73 @@ async function closeAll() {
   text-align: center;
 }
 
-.host {
-  max-width: 320px;
+/* Fixed column widths, so live updates and filtering don't make the table jump. */
+.conn-table {
+  table-layout: fixed;
+  min-width: 600px;
+}
+
+.conn-table td {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.w-host {
+  width: 24%;
+}
+
+.w-rule {
+  width: 17%;
+}
+
+.w-chain {
+  width: 21%;
+}
+
+.w-type {
+  width: 104px;
+}
+
+.w-num {
+  width: 92px;
+}
+
+.w-time {
+  width: 76px;
+}
+
+.w-source {
+  width: 150px;
+}
+
+.w-action {
+  width: 48px;
+}
+
+.count {
+  display: inline-block;
+  min-width: 6ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.source-select {
+  width: 190px;
+}
+
+@media (max-width: 760px) {
+  .toolbar > .source-select {
+    flex: 1 1 140px;
+    width: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .conn-table {
+    min-width: 0;
+  }
+
+  .conn-table td {
+    overflow: visible;
+  }
 }
 </style>

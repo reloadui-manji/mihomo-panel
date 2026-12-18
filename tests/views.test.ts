@@ -157,6 +157,26 @@ describe('ConnectionsView', () => {
     expect(calls[0]).toMatchObject({ method: 'DELETE', path: '/connections/c2' })
   })
 
+  it('keeps the device list still while the dropdown is open', async () => {
+    mockFetch(() => undefined)
+    const wrapper = mount(ConnectionsView)
+    await flushPromises()
+    const socket = FakeSocket.last('/connections')
+    const other = { ...connection(10), id: 'c2', metadata: { ...connection(10).metadata, sourceIP: '192.168.1.9' } }
+    socket.emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(10)] })
+    await flushPromises()
+    const select = wrapper.find('select[title="按来源设备筛选"]')
+    const options = () => wrapper.findAll('select[title="按来源设备筛选"] option').map((o) => o.text())
+
+    await select.trigger('focus')
+    socket.emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(10), other] })
+    await flushPromises()
+    expect(options()).toEqual(['全部设备', '192.168.1.5（1）'])
+
+    await select.trigger('blur')
+    expect(options()).toEqual(['全部设备', '192.168.1.5（1）', '192.168.1.9（1）'])
+  })
+
   it('clicking a source IP filters to that device', async () => {
     mockFetch(() => undefined)
     const wrapper = mount(ConnectionsView)
