@@ -1,4 +1,5 @@
 import { activeBackend, type Backend } from './backend'
+import { CertificateError, isNativeApp, nativeRequest, openNativeSocket, type StreamSocket } from './native'
 
 export class ApiError extends Error {
   constructor(
@@ -8,6 +9,29 @@ export class ApiError extends Error {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+/** The backend's certificate needs the user's confirmation (Android app only). */
+export class ApiCertificateError extends ApiError {
+  readonly fingerprint: string
+  readonly changed: boolean
+
+  constructor(url: string, cause: CertificateError) {
+    super(`${url} 的${cause.message}，请到「添加 / 管理」页重新连接并核对指纹`, 0)
+    this.name = 'ApiCertificateError'
+    this.fingerprint = cause.fingerprint
+    this.changed = cause.changed
+  }
+}
+
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
 }
 
 type Query = Record<string, string | number | boolean | undefined>
@@ -44,20 +68,29 @@ export async function request<T = unknown>(path: string, options: RequestOptions
   if (backend.secret) headers.Authorization = `Bearer ${backend.secret}`
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
-  let response: Response
+  const url = buildUrl(backend.url, path, options.query)
+  const method = options.method ?? 'GET'
+  const body = options.body === undefined ? undefined : JSON.stringify(options.body)
+
+  let status: number
+  let text: string
   try {
-    response = await fetch(buildUrl(backend.url, path, options.query), {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
-    })
+    if (isNativeApp()) {
+      ;({ status, text } = await abortable(
+        nativeRequest({ url, method, headers, body, fingerprint: backend.fingerprint }),
+        options.signal,
+      ))
+    } else {
+      const response = await fetch(url, { method, headers, body, signal: options.signal })
+      status = response.status
+      text = await response.text()
+    }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
+    if (error instanceof CertificateError) throw new ApiCertificateError(backend.url, error)
     throw new ApiError(`无法连接到 ${backend.url}`, 0)
   }
 
-  const text = await response.text()
   let data: unknown = undefined
   if (text) {
     try {
@@ -67,11 +100,11 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     }
   }
 
-  if (!response.ok) {
+  if (status < 200 || status >= 300) {
     const message =
       (typeof data === 'object' && data && 'message' in data && String(data.message)) ||
-      (response.status === 401 ? '密钥不正确' : `请求失败（${response.status}）`)
-    throw new ApiError(message, response.status)
+      (status === 401 ? '密钥不正确' : `请求失败（${status}）`)
+    throw new ApiError(message, status)
   }
   return data as T
 }
@@ -83,4 +116,11 @@ export function streamUrl(path: string, query?: Query, backend?: Backend | null)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   if (target.secret) url.searchParams.set('token', target.secret)
   return url.toString()
+}
+
+/** Open one of mihomo's WebSocket streams on the active backend. */
+export function openStream(path: string, query?: Query): StreamSocket {
+  const url = streamUrl(path, query)
+  if (isNativeApp()) return openNativeSocket(url, activeBackend.value?.fingerprint)
+  return new WebSocket(url) as unknown as StreamSocket
 }

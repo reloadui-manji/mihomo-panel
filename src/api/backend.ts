@@ -1,4 +1,5 @@
 import { computed, reactive, watch } from 'vue'
+import { isNativeApp } from './native'
 
 /** One mihomo external-controller the panel can talk to. */
 export interface Backend {
@@ -6,6 +7,11 @@ export interface Backend {
   url: string
   /** Value of `secret` in the mihomo config; empty when none is set. */
   secret: string
+  /**
+   * SHA-256 fingerprint of a certificate the user confirmed although the
+   * system does not trust it. Only the Android app can use it.
+   */
+  fingerprint?: string
 }
 
 const STORAGE_KEY = 'mihomo-panel:backends'
@@ -59,11 +65,13 @@ export const activeBackend = computed<Backend | null>(
 export function saveBackend(backend: Backend): void {
   const url = normalizeUrl(backend.url)
   const index = state.backends.findIndex((b) => b.url === url)
+  const entry: Backend = { url, secret: backend.secret }
+  if (backend.fingerprint) entry.fingerprint = backend.fingerprint
   if (index >= 0) {
-    state.backends[index] = { url, secret: backend.secret }
+    state.backends[index] = entry
     state.active = index
   } else {
-    state.backends.push({ url, secret: backend.secret })
+    state.backends.push(entry)
     state.active = state.backends.length - 1
   }
 }
@@ -79,7 +87,9 @@ export function removeBackend(index: number): void {
 
 /** Backend list as a JSON file body (secrets included, in plain text). */
 export function exportBackends(): string {
-  const list = state.backends.map(({ url, secret }) => ({ url, secret }))
+  const list = state.backends.map(({ url, secret, fingerprint }) =>
+    fingerprint ? { url, secret, fingerprint } : { url, secret },
+  )
   return JSON.stringify({ app: 'mihomo-panel', version: 1, backends: list }, null, 2)
 }
 
@@ -105,8 +115,10 @@ export function importBackends(text: string): number {
   for (const b of valid) {
     const url = normalizeUrl(b.url)
     const index = state.backends.findIndex((x) => x.url === url)
-    if (index >= 0) state.backends[index] = { url, secret: b.secret ?? '' }
-    else state.backends.push({ url, secret: b.secret ?? '' })
+    const entry: Backend = { url, secret: b.secret ?? '' }
+    if (typeof b.fingerprint === 'string' && b.fingerprint) entry.fingerprint = b.fingerprint
+    if (index >= 0) state.backends[index] = entry
+    else state.backends.push(entry)
   }
   const back = keep ? state.backends.findIndex((x) => x.url === keep) : -1
   state.active = back >= 0 ? back : 0
@@ -130,6 +142,6 @@ export function backendFromLocation(): Backend | null {
 /** Best guess for the setup form: the page's own origin when served by mihomo. */
 export function defaultBackendUrl(): string {
   const { protocol, origin, pathname } = window.location
-  if ((protocol === 'http:' || protocol === 'https:') && pathname.startsWith('/ui')) return origin
+  if ((protocol === 'http:' || protocol === 'https:') && pathname.startsWith('/ui') && !isNativeApp()) return origin
   return 'http://127.0.0.1:9090'
 }

@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { activeBackend } from '../api/backend'
-import { streamUrl } from '../api/client'
+import { openStream } from '../api/client'
+import type { StreamSocket } from '../api/native'
 
 export type StreamStatus = 'connecting' | 'open' | 'closed'
 
@@ -16,7 +17,7 @@ export function useStream<T>(
   query: Readonly<Ref<Record<string, string | number | undefined>>> | null = null,
 ): { status: Ref<StreamStatus> } {
   const status = ref<StreamStatus>('connecting')
-  let socket: WebSocket | null = null
+  let socket: StreamSocket | null = null
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let attempt = 0
   let disposed = false
@@ -43,9 +44,9 @@ export function useStream<T>(
       return
     }
     status.value = 'connecting'
-    let ws: WebSocket
+    let ws: StreamSocket
     try {
-      ws = new WebSocket(streamUrl(path, query?.value))
+      ws = openStream(path, query?.value)
     } catch {
       scheduleRetry()
       return

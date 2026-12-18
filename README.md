@@ -59,6 +59,39 @@ external-ui-url: https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.zip 
 **链接预填后端**：访问时带上 `?hostname=127.0.0.1&port=9090&secret=xxx`，面板会自动保存并使用这个后端
 （与 yacd、metacubexd 的约定一致）。
 
+## 安卓应用
+
+浏览器不让网页连接证书不受信任的后端，也不让 HTTPS 页面连接 HTTP 后端。安卓应用（`android/`，用 Capacitor 打包）
+把这些请求交给原生代码发出，所以没有这两个限制：
+
+- 可以直接连接 `http://` 控制器。
+- 证书不受系统信任时（例如自签名证书），会弹出它的 SHA-256 指纹请你核对，确认后只信任这一张证书；
+  证书变了会再次提醒。可以在 mihomo 所在机器上用下面的命令查看证书指纹：
+
+  ```sh
+  openssl x509 -in 证书.pem -noout -fingerprint -sha256
+  ```
+
+**下载**：每次推送到 main，Pages 工作流都会打包 APK 并发布到
+`https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.apk`，在手机浏览器里打开即可下载安装。
+
+**签名**：没有配置签名密钥时发布的是调试版，每次构建的签名都不同，更新前要先卸载旧版（可先导出后端）。
+想让新版直接覆盖安装，在仓库「Settings > Secrets and variables > Actions」里添加：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 签名文件的 base64，例如 `base64 -w0 release.jks` 的输出 |
+| `ANDROID_KEYSTORE_PASSWORD` | 签名文件密码 |
+| `ANDROID_KEY_ALIAS` | 密钥别名（可选，默认 `mihomo-panel`） |
+
+签名文件可以这样生成（请妥善保管，不要提交到仓库）：
+
+```sh
+keytool -genkeypair -v -keystore release.jks -alias mihomo-panel -keyalg RSA -keysize 4096 -validity 36500
+```
+
+本地构建需要 Node 24、JDK 21 和 Android SDK：`npm run build && npx cap sync android && cd android && ./gradlew assembleDebug`。
+
 ## 自动发布
 
 仓库里有三个 GitHub Actions 流程：

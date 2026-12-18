@@ -1,0 +1,151 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+
+// Pretend to run inside the Android app with a fake native plugin.
+const plugin = vi.hoisted(() => {
+  const listeners: ((event: Record<string, unknown>) => void)[] = []
+  return {
+    listeners,
+    request: vi.fn(),
+    wsOpen: vi.fn(async () => {}),
+    wsClose: vi.fn(async () => {}),
+    saveText: vi.fn(async () => ({ saved: true })),
+    addListener: vi.fn(async (_event: string, listener: (event: Record<string, unknown>) => void) => {
+      listeners.push(listener)
+      return { remove: async () => {} }
+    }),
+  }
+})
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: () => true },
+  registerPlugin: () => plugin,
+}))
+
+import { activeBackend, backends, exportBackends, importBackends, removeBackend, saveBackend } from '../src/api/backend'
+import { ApiCertificateError, openStream, request } from '../src/api/client'
+import SetupView from '../src/views/SetupView.vue'
+
+const FP = 'AA:BB:CC'
+
+function untrusted(changed = false) {
+  return Object.assign(new Error('证书不受信任'), { code: 'UNTRUSTED_CERT', data: { fingerprint: FP, changed } })
+}
+
+beforeEach(() => {
+  while (backends.value.length) removeBackend(0)
+  plugin.request.mockReset()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('native transport', () => {
+  it('sends requests through the plugin with the confirmed fingerprint', async () => {
+    saveBackend({ url: 'https://10.0.0.1:9090', secret: 's3cret', fingerprint: FP })
+    plugin.request.mockResolvedValue({ status: 200, body: '{"version":"v1.20.0"}' })
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+
+    await expect(request('/version')).resolves.toEqual({ version: 'v1.20.0' })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(plugin.request).toHaveBeenCalledWith({
+      url: 'https://10.0.0.1:9090/version',
+      method: 'GET',
+      headers: { Authorization: 'Bearer s3cret' },
+      body: undefined,
+      fingerprint: FP,
+    })
+  })
+
+  it('turns an untrusted certificate into an error that carries the fingerprint', async () => {
+    saveBackend({ url: 'https://10.0.0.1:9090', secret: '' })
+    plugin.request.mockRejectedValue(untrusted(true))
+    const error = await request('/version').catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ApiCertificateError)
+    expect(error).toMatchObject({ fingerprint: FP, changed: true })
+  })
+
+  it('reports HTTP errors from native responses', async () => {
+    saveBackend({ url: 'http://10.0.0.1:9090', secret: '' })
+    plugin.request.mockResolvedValue({ status: 401, body: '' })
+    await expect(request('/version')).rejects.toThrow('密钥不正确')
+  })
+
+  it('opens streams natively and delivers their frames', async () => {
+    saveBackend({ url: 'https://10.0.0.1:9090', secret: 'k', fingerprint: FP })
+    const socket = openStream('/traffic')
+    const frames: unknown[] = []
+    let closed = false
+    socket.onmessage = (event) => frames.push(event.data)
+    socket.onclose = () => (closed = true)
+    await flushPromises()
+
+    const [{ id, url, fingerprint }] = plugin.wsOpen.mock.calls.at(-1) as unknown as [
+      { id: string; url: string; fingerprint: string },
+    ]
+    expect(url).toBe('wss://10.0.0.1:9090/traffic?token=k')
+    expect(fingerprint).toBe(FP)
+    for (const listener of plugin.listeners) listener({ id, type: 'message', data: '{"up":1}' })
+    for (const listener of plugin.listeners) listener({ id, type: 'close' })
+    expect(frames).toEqual(['{"up":1}'])
+    expect(closed).toBe(true)
+  })
+
+  it('keeps fingerprints through export and import', () => {
+    saveBackend({ url: 'https://10.0.0.1:9090', secret: 'a', fingerprint: FP })
+    const file = exportBackends()
+    removeBackend(0)
+    importBackends(file)
+    expect(backends.value[0]).toEqual({ url: 'https://10.0.0.1:9090', secret: 'a', fingerprint: FP })
+  })
+})
+
+describe('SetupView in the app', () => {
+  async function mountSetup() {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/setup', component: SetupView },
+      ],
+    })
+    await router.push('/setup')
+    const wrapper = mount(SetupView, { global: { plugins: [router] } })
+    await wrapper.find('input').setValue('https://10.0.0.1:9090')
+    return wrapper
+  }
+
+  it('asks to confirm an untrusted certificate, then saves its fingerprint', async () => {
+    plugin.request
+      .mockRejectedValueOnce(untrusted())
+      .mockResolvedValueOnce({ status: 200, body: '{"version":"v1.20.0"}' })
+    const confirmSpy = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirmSpy)
+
+    const wrapper = await mountSetup()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(String(confirmSpy.mock.calls[0])).toContain(FP)
+    expect(plugin.request.mock.calls[1][0]).toMatchObject({ fingerprint: FP })
+    expect(activeBackend.value).toMatchObject({ url: 'https://10.0.0.1:9090', fingerprint: FP })
+    wrapper.unmount()
+  })
+
+  it('does not connect when the certificate is not confirmed', async () => {
+    plugin.request.mockRejectedValueOnce(untrusted())
+    vi.stubGlobal('confirm', vi.fn(() => false))
+
+    const wrapper = await mountSetup()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(plugin.request).toHaveBeenCalledTimes(1)
+    expect(backends.value).toHaveLength(0)
+    expect(wrapper.text()).toContain('没有确认证书')
+    wrapper.unmount()
+  })
+})
