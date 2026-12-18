@@ -1,0 +1,30 @@
+name: Release
+
+# Push a tag such as v0.1.0 to build the panel and attach
+# mihomo-panel.zip (the contents of dist/) to a GitHub Release.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Package dist
+        run: cd dist && zip -r "../mihomo-panel.zip" .
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "mihomo-panel.zip" --title "$GITHUB_REF_NAME" --generate-notes

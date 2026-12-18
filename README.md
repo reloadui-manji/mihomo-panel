@@ -45,6 +45,29 @@ npm run build      # 类型检查并构建到 dist/
 **链接预填后端**：访问时带上 `?hostname=127.0.0.1&port=9090&secret=xxx`，面板会自动保存并使用这个后端
 （与 yacd、metacubexd 的约定一致）。
 
+## 自动发布
+
+仓库里有三个 GitHub Actions 流程：
+
+- **CI**（`.github/workflows/ci.yml`）：推送到 main 或提交 PR 时运行测试和构建。
+- **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 main 时构建并发布到 Pages。
+  第一次使用前，到仓库 Settings > Pages，把 Source 设为 “GitHub Actions”。
+  免费账号的 Pages 需要公开仓库，仓库是私有时这个流程会自动跳过。
+- **Release**（`.github/workflows/release.yml`）：推送 `v` 开头的标签时，把构建好的 `dist/` 打包成
+  `mihomo-panel.zip` 挂到 Release 上：
+
+  ```bash
+  git tag v0.1.0
+  git push origin v0.1.0
+  ```
+
+  仓库公开后，可以在 mihomo 配置里用 `external-ui-url` 指向这个压缩包，让 mihomo 自动下载最新版面板：
+
+  ```yaml
+  external-ui: ui
+  external-ui-url: https://github.com/<用户名>/mihomo-panel/releases/latest/download/mihomo-panel.zip
+  ```
+
 ## 项目结构
 
 ```
