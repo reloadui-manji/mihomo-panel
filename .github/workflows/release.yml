@@ -1,20 +1,27 @@
 name: Release
 
-# Push a tag such as v0.1.0 to build the panel and attach
-# mihomo-panel.zip (the contents of dist/) to a GitHub Release.
+# Push a tag such as v0.1.0, or publish a release on the GitHub website,
+# to build the panel and attach mihomo-panel.zip (the contents of dist/).
 
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -27,4 +34,11 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "mihomo-panel.zip" --title "$GITHUB_REF_NAME" --generate-notes
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        # If the release was already made on the GitHub website, just attach the zip.
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" mihomo-panel.zip --clobber
+          else
+            gh release create "$TAG" mihomo-panel.zip --title "$TAG" --generate-notes
+          fi

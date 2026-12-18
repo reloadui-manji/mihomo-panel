@@ -53,13 +53,15 @@ npm run build      # 类型检查并构建到 dist/
 - **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 main 时构建并发布到 Pages。
   第一次使用前，到仓库 Settings > Pages，把 Source 设为 “GitHub Actions”。
   免费账号的 Pages 需要公开仓库，仓库是私有时这个流程会自动跳过。
-- **Release**（`.github/workflows/release.yml`）：推送 `v` 开头的标签时，把构建好的 `dist/` 打包成
+- **Release**（`.github/workflows/release.yml`）：推送 `v` 开头的标签或在网页上发布 Release 时，把构建好的 `dist/` 打包成
   `mihomo-panel.zip` 挂到 Release 上：
 
   ```bash
   git tag v0.1.0
   git push origin v0.1.0
   ```
+
+  也可以在 GitHub 网页的 Releases 里点 “Draft a new release”，新建标签 `v0.1.0` 后发布，流程会自动把压缩包补上去。
 
   仓库公开后，可以在 mihomo 配置里用 `external-ui-url` 指向这个压缩包，让 mihomo 自动下载最新版面板：
 
