@@ -156,6 +156,8 @@ export const api = {
 
   proxyProviders: () => request<{ providers: Record<string, ProxyProvider> }>('/providers/proxies'),
   updateProxyProvider: (name: string) => request(`/providers/proxies/${enc(name)}`, { method: 'PUT' }),
+  /** Re-download the panel from `external-ui-url` into the `external-ui` folder. */
+  upgradeUI: () => request('/upgrade/ui', { method: 'POST' }),
   /** Latency of a node that comes from a proxy provider (subscription). */
   providerProxyDelay: (provider: string, name: string, url: string, timeout: number) =>
     request<{ delay: number }>(`/providers/proxies/${enc(provider)}/${enc(name)}/healthcheck`, {

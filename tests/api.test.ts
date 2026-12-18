@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { backendFromLocation, normalizeUrl, saveBackend } from '../src/api/backend'
+import {
+  activeBackend,
+  backendFromLocation,
+  backends,
+  exportBackends,
+  importBackends,
+  normalizeUrl,
+  removeBackend,
+  saveBackend,
+} from '../src/api/backend'
 import { ApiError, request, streamUrl } from '../src/api/client'
 import { mockFetch } from './helpers'
 
@@ -14,6 +23,37 @@ describe('backend helpers', () => {
     expect(backendFromLocation()).toEqual({ url: 'http://10.0.0.2:9090', secret: 'abc' })
     window.history.replaceState(null, '', '/')
     expect(backendFromLocation()).toBeNull()
+  })
+})
+
+describe('backend export and import', () => {
+  beforeEach(() => {
+    while (backends.value.length) removeBackend(0)
+  })
+
+  it('round-trips backends and keeps the active one', () => {
+    saveBackend({ url: 'http://10.0.0.1:9090', secret: 'a' })
+    saveBackend({ url: 'http://10.0.0.2:9090', secret: 'b' })
+    const file = exportBackends()
+    while (backends.value.length) removeBackend(0)
+
+    saveBackend({ url: 'http://10.0.0.3:9090', secret: 'c' })
+    saveBackend({ url: 'http://10.0.0.2:9090', secret: 'old' })
+    saveBackend({ url: 'http://10.0.0.3:9090', secret: 'c' })
+    expect(importBackends(file)).toBe(2)
+    expect(backends.value.map((b) => b.url)).toEqual([
+      'http://10.0.0.3:9090',
+      'http://10.0.0.2:9090',
+      'http://10.0.0.1:9090',
+    ])
+    expect(backends.value[1].secret).toBe('b')
+    expect(activeBackend.value?.url).toBe('http://10.0.0.3:9090')
+  })
+
+  it('rejects files that are not an export', () => {
+    expect(() => importBackends('not json')).toThrow('有效的 JSON')
+    expect(() => importBackends('{"foo":1}')).toThrow('后端列表')
+    expect(() => importBackends('{"backends":[{"secret":"x"}]}')).toThrow('可用的后端')
   })
 })
 

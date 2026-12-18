@@ -77,6 +77,42 @@ export function removeBackend(index: number): void {
   if (state.active >= state.backends.length) state.active = Math.max(0, state.backends.length - 1)
 }
 
+/** Backend list as a JSON file body (secrets included, in plain text). */
+export function exportBackends(): string {
+  const list = state.backends.map(({ url, secret }) => ({ url, secret }))
+  return JSON.stringify({ app: 'mihomo-panel', version: 1, backends: list }, null, 2)
+}
+
+/**
+ * Add backends from an exported file. Existing ones with the same URL take
+ * the imported secret; the active backend stays as it is. Returns how many
+ * entries were read, or throws when the file isn't an export.
+ */
+export function importBackends(text: string): number {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new Error('文件不是有效的 JSON')
+  }
+  const list = Array.isArray(data) ? data : (data as { backends?: unknown })?.backends
+  if (!Array.isArray(list)) throw new Error('文件里没有后端列表')
+  const valid = list.filter(
+    (b): b is Backend => typeof b?.url === 'string' && b.url.trim() !== '' && (b.secret === undefined || typeof b.secret === 'string'),
+  )
+  if (!valid.length) throw new Error('文件里没有可用的后端')
+  const keep = state.backends[state.active]?.url
+  for (const b of valid) {
+    const url = normalizeUrl(b.url)
+    const index = state.backends.findIndex((x) => x.url === url)
+    if (index >= 0) state.backends[index] = { url, secret: b.secret ?? '' }
+    else state.backends.push({ url, secret: b.secret ?? '' })
+  }
+  const back = keep ? state.backends.findIndex((x) => x.url === keep) : -1
+  state.active = back >= 0 ? back : 0
+  return valid.length
+}
+
 /**
  * Read `?hostname=&port=&secret=` (the convention used by yacd and metacubexd)
  * from the page URL so a link can preconfigure the panel.

@@ -40,8 +40,18 @@ npm run build      # 类型检查并构建到 dist/
 
 ## 部署
 
-**作为 external-ui 使用**：把 `dist/` 里的全部文件复制到 mihomo 工作目录下 `external-ui` 指向的文件夹（上面的例子是 `ui`），
-然后访问 `http://127.0.0.1:9090/ui/`。
+**让 mihomo 托管（推荐）**：面板由 mihomo 自己提供，网址和其他网页分开，保存的密钥别的网页读不到，也没有混合内容的问题。
+在 mihomo 配置里加上：
+
+```yaml
+external-ui: ui
+external-ui-url: https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.zip   # 始终是 main 分支的最新版
+```
+
+重启 mihomo 后访问 `http://控制器地址:端口/ui/`。以后在面板的「配置 > 更新 mihomo 托管的面板」点一下即可更新。
+也可以手动把 `dist/` 里的全部文件复制到 `external-ui` 指向的文件夹。
+
+**后端导出 / 导入**：在「添加 / 管理」页可以把已保存的后端导出成文件，换浏览器或换网址时再导入。文件里有密钥明文，请妥善保管。
 
 **单独托管**：把 `dist/` 放到任意静态服务器即可。所有路径都是相对路径，路由使用 hash 模式，不需要服务端重写。
 注意：从 HTTPS 页面连接 HTTP 的控制器会被浏览器当作混合内容拦截，这种情况请在本地打开面板，或给控制器配上 HTTPS。
@@ -54,7 +64,7 @@ npm run build      # 类型检查并构建到 dist/
 仓库里有三个 GitHub Actions 流程：
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 main 或提交 PR 时运行测试和构建。
-- **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 main 时构建并发布到 Pages。
+- **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 main 时构建并发布到 Pages，同时发布 `mihomo-panel.zip` 给 `external-ui-url` 使用。
   第一次使用前，到仓库 Settings > Pages，把 Source 设为 “GitHub Actions”。
   免费账号的 Pages 需要公开仓库，仓库是私有时这个流程会自动跳过。
 - **Release**（`.github/workflows/release.yml`）：推送 `v` 开头的标签或在网页上发布 Release 时，把构建好的 `dist/` 打包成
@@ -67,7 +77,7 @@ npm run build      # 类型检查并构建到 dist/
 
   也可以在 GitHub 网页的 Releases 里点 “Draft a new release”，新建标签 `v0.1.0` 后发布，流程会自动把压缩包补上去。
 
-  仓库公开后，可以在 mihomo 配置里用 `external-ui-url` 指向这个压缩包，让 mihomo 自动下载最新版面板：
+  也可以让 `external-ui-url` 指向最新正式版的压缩包（只在发布新版本时更新）：
 
   ```yaml
   external-ui: ui

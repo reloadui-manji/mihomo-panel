@@ -108,6 +108,25 @@ async function upgradeCore() {
   await load()
 }
 
+async function upgradeUI() {
+  if (!confirm('让 mihomo 从 external-ui-url 重新下载面板？下载完成后刷新页面就是新版。')) return
+  busy.value = 'ui'
+  try {
+    await api.upgradeUI()
+    toast('面板已更新，刷新页面即可使用新版')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    toast(
+      error instanceof ApiError && error.status === 404
+        ? '这个 mihomo 不支持在线更新面板'
+        : `更新面板失败：${message}（需要在 mihomo 配置里设置 external-ui 和 external-ui-url）`,
+      'error',
+    )
+  } finally {
+    busy.value = ''
+  }
+}
+
 const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
 </script>
 
@@ -225,6 +244,9 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
           {{ busy === 'upgrade' ? '更新中…' : '更新核心' }}
         </button>
         <span v-if="upgradeNote" class="muted">{{ upgradeNote }}</span>
+        <button :disabled="!!busy" title="需要在 mihomo 配置里设置 external-ui 和 external-ui-url" @click="upgradeUI">
+          {{ busy === 'ui' ? '下载中…' : '更新 mihomo 托管的面板' }}
+        </button>
       </div>
     </section>
 
