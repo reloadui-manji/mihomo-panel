@@ -16,6 +16,8 @@ const rows = shallowRef<Row[]>([])
 const paused = ref(false)
 const search = ref('')
 const sortKey = ref<SortKey>('start')
+/** Source device (client IP) to show; empty shows every device. */
+const source = ref('')
 const now = ref(Date.now())
 
 let previous = new Map<string, Connection>()
@@ -61,15 +63,32 @@ function rule(c: Connection): string {
   return c.rulePayload ? `${c.rule}(${c.rulePayload})` : c.rule
 }
 
+/** Devices that have connections now, busiest first; keeps the chosen one listed. */
+const sources = computed(() => {
+  const counts = new Map<string, number>()
+  for (const c of rows.value) {
+    const ip = c.metadata.sourceIP
+    if (ip) counts.set(ip, (counts.get(ip) ?? 0) + 1)
+  }
+  if (source.value && !counts.has(source.value)) counts.set(source.value, 0)
+  return [...counts.entries()]
+    .map(([ip, count]) => ({ ip, count }))
+    .sort((a, b) => b.count - a.count || a.ip.localeCompare(b.ip, undefined, { numeric: true }))
+})
+
+const fromSource = computed(() =>
+  source.value ? rows.value.filter((c) => c.metadata.sourceIP === source.value) : rows.value,
+)
+
 const visible = computed(() => {
   const q = search.value.trim().toLowerCase()
   const filtered = q
-    ? rows.value.filter((c) =>
+    ? fromSource.value.filter((c) =>
         [host(c), chain(c), rule(c), c.metadata.process ?? '', c.metadata.sourceIP].some((s) =>
           s.toLowerCase().includes(q),
         ),
       )
-    : rows.value
+    : fromSource.value
   const sorted = [...filtered]
   switch (sortKey.value) {
     case 'downSpeed':
@@ -92,6 +111,12 @@ async function closeOne(id: string) {
 }
 
 async function closeAll() {
+  if (source.value) {
+    const ids = fromSource.value.map((c) => c.id)
+    if (!confirm(`断开 ${source.value} 的 ${ids.length} 个连接？`)) return
+    await attempt(() => Promise.all(ids.map((id) => api.closeConnection(id))), `已断开 ${source.value} 的连接`)
+    return
+  }
   if (!confirm(`断开全部 ${rows.value.length} 个连接？`)) return
   await attempt(() => api.closeAllConnections(), '已断开全部连接')
 }
@@ -100,8 +125,15 @@ async function closeAll() {
 <template>
   <div class="page">
     <div class="page-header">
-      <h1>连接 <span class="muted count">{{ rows.length }}</span></h1>
+      <h1>
+        连接
+        <span class="muted count">{{ source ? `${fromSource.length} / ${rows.length}` : rows.length }}</span>
+      </h1>
       <div class="toolbar">
+        <select v-model="source" title="按来源设备筛选">
+          <option value="">全部设备</option>
+          <option v-for="s in sources" :key="s.ip" :value="s.ip">{{ s.ip }}（{{ s.count }}）</option>
+        </select>
         <input v-model="search" placeholder="搜索主机、规则、链路、进程" class="search" />
         <select v-model="sortKey">
           <option value="start">最新</option>
@@ -110,7 +142,9 @@ async function closeAll() {
           <option value="total">总流量</option>
         </select>
         <button @click="paused = !paused">{{ paused ? '继续' : '暂停' }}</button>
-        <button class="danger" :disabled="!rows.length" @click="closeAll">全部断开</button>
+        <button class="danger" :disabled="!fromSource.length" @click="closeAll">
+          {{ source ? '断开该设备' : '全部断开' }}
+        </button>
       </div>
     </div>
 
@@ -145,7 +179,12 @@ async function closeAll() {
               <td>{{ formatBytes(c.download) }}</td>
               <td>{{ formatBytes(c.upload) }}</td>
               <td class="muted">{{ formatDuration(c.start, now) }}</td>
-              <td class="muted">{{ c.metadata.process || c.metadata.sourceIP }}</td>
+              <td>
+                <button class="link" title="只看这台设备" @click="source = c.metadata.sourceIP">
+                  {{ c.metadata.sourceIP }}
+                </button>
+                <span v-if="c.metadata.process" class="muted"> {{ c.metadata.process }}</span>
+              </td>
               <td><button class="small danger" title="断开" @click="closeOne(c.id)">×</button></td>
             </tr>
           </tbody>
@@ -167,6 +206,17 @@ async function closeAll() {
 
 .table-card {
   padding: 0;
+}
+
+.link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+}
+
+.link:hover:not(:disabled) {
+  text-decoration: underline;
 }
 
 .host {

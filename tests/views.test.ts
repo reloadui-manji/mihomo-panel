@@ -131,8 +131,40 @@ describe('ConnectionsView', () => {
     await flushPromises()
     FakeSocket.last('/connections').emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(10)] })
     await flushPromises()
-    await wrapper.find('tbody button').trigger('click')
+    await wrapper.find('tbody button.danger').trigger('click')
     await flushPromises()
     expect(calls[0]).toMatchObject({ method: 'DELETE', path: '/connections/c1' })
+  })
+  it('filters by source device and closes only that device', async () => {
+    const calls = mockFetch(() => undefined)
+    vi.stubGlobal('confirm', () => true)
+    const wrapper = mount(ConnectionsView)
+    await flushPromises()
+    const other = { ...connection(10), id: 'c2', metadata: { ...connection(10).metadata, sourceIP: '192.168.1.9', host: 'other.com' } }
+    FakeSocket.last('/connections').emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(10), other] })
+    await flushPromises()
+
+    const options = wrapper.findAll('select[title="按来源设备筛选"] option').map((o) => o.text())
+    expect(options).toEqual(['全部设备', '192.168.1.5（1）', '192.168.1.9（1）'])
+
+    await wrapper.find('select[title="按来源设备筛选"]').setValue('192.168.1.9')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.find('tbody tr').text()).toContain('other.com')
+
+    await wrapper.findAll('.toolbar button').find((b) => b.text() === '断开该设备')!.trigger('click')
+    await flushPromises()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ method: 'DELETE', path: '/connections/c2' })
+  })
+
+  it('clicking a source IP filters to that device', async () => {
+    mockFetch(() => undefined)
+    const wrapper = mount(ConnectionsView)
+    await flushPromises()
+    const other = { ...connection(10), id: 'c2', metadata: { ...connection(10).metadata, sourceIP: '192.168.1.9' } }
+    FakeSocket.last('/connections').emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(10), other] })
+    await flushPromises()
+    await wrapper.find('tbody button.link').trigger('click')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
   })
 })
