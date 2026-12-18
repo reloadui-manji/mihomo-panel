@@ -1,5 +1,7 @@
 # mihomo panel
 
+在线使用：https://reloadui-manji.github.io/mihomo-panel/
+
 一个轻量的 [mihomo](https://github.com/MetaCubeX/mihomo)（Clash.Meta 内核）网页控制面板，基于 Vue 3 + Vite + TypeScript。
 构建产物是纯静态文件，可以直接放进 mihomo 的 `external-ui` 目录，也可以部署到任意静态托管。
 
