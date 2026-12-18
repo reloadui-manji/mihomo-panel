@@ -190,35 +190,165 @@ h2 {
   flex-wrap: wrap;
 }
 
+/* Narrow screens: sidebar becomes a top bar with a scrolling tab row. */
 @media (max-width: 760px) {
   .layout {
     grid-template-columns: 1fr;
   }
 
   .sidebar {
-    position: static;
+    position: sticky;
+    top: 0;
+    z-index: 5;
     height: auto;
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 12px;
     align-items: center;
+    padding: 10px 12px 0;
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
 
   .sidebar nav {
+    grid-column: 1 / -1;
     flex-direction: row;
-    flex-wrap: wrap;
-    order: 3;
-    width: 100%;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    margin: 0 -12px;
+    padding: 0 12px 8px;
+  }
+
+  .sidebar nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-link {
+    flex: none;
+    padding: 6px 12px;
   }
 
   .backend {
-    margin-left: auto;
-    max-width: 55%;
+    justify-self: end;
+    max-width: 100%;
+    padding: 4px 8px;
   }
 
   .content {
-    padding: 16px;
+    padding: 16px 12px;
+  }
+
+  .page-header {
+    align-items: stretch;
+  }
+
+  .toolbar {
+    width: 100%;
+  }
+
+  .toolbar > input,
+  .toolbar > select,
+  .toolbar > .search {
+    flex: 1 1 140px;
+    width: auto;
+  }
+
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .card {
+    padding: 12px;
+  }
+
+  .stat-value {
+    font-size: 18px;
+  }
+
+  .toasts {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .toast {
+    max-width: none;
+  }
+
+  /* Bigger touch targets. */
+  button,
+  input,
+  select {
+    min-height: 36px;
+  }
+
+  button.small {
+    min-height: 28px;
+  }
+}
+
+/* Medium widths: drop the least useful table columns. */
+@media (max-width: 1100px) {
+  .col-wide {
+    display: none;
+  }
+}
+
+/* Phones: each table row becomes a small card with labelled fields. */
+@media (max-width: 640px) {
+  .stack-table thead {
+    display: none;
+  }
+
+  .stack-table,
+  .stack-table tbody,
+  .stack-table tr,
+  .stack-table td {
+    display: block;
+  }
+
+  .stack-table tr {
+    position: relative;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .stack-table td {
+    display: flex;
+    gap: 8px;
+    padding: 2px 0;
+    border: none;
+    white-space: normal;
+    word-break: break-all;
+    font-size: 13px;
+  }
+
+  .stack-table td.col-wide {
+    display: none;
+  }
+
+  .stack-table td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    width: 52px;
+    color: var(--text-3);
+  }
+
+  .stack-table td.stack-title {
+    max-width: none;
+    padding-right: 36px;
+    font-weight: 600;
+    font-size: 14px;
+  }
+
+  .stack-table td.stack-action {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    padding: 0;
   }
 }
 
@@ -251,6 +381,11 @@ h2 {
 
 .muted {
   color: var(--text-3);
+}
+
+.search {
+  width: 240px;
+  max-width: 100%;
 }
 
 .empty {

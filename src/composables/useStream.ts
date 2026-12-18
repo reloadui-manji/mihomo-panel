@@ -6,8 +6,9 @@ export type StreamStatus = 'connecting' | 'open' | 'closed'
 
 /**
  * Subscribe to one of mihomo's WebSocket streams (/traffic, /memory, /logs,
- * /connections). Reconnects with backoff, follows backend switches and closes
- * when the component unmounts. `query` may be reactive (e.g. the log level).
+ * /connections). Reconnects with backoff, follows backend switches, closes
+ * while the browser tab is hidden (no work for a page nobody sees) and when the
+ * component unmounts. `query` may be reactive (e.g. the log level).
  */
 export function useStream<T>(
   path: string,
@@ -33,6 +34,10 @@ export function useStream<T>(
 
   function connect() {
     close()
+    if (document.hidden) {
+      status.value = 'closed'
+      return
+    }
     if (disposed || !activeBackend.value) {
       status.value = 'closed'
       return
@@ -65,7 +70,7 @@ export function useStream<T>(
 
   function scheduleRetry() {
     status.value = 'closed'
-    if (disposed) return
+    if (disposed || document.hidden) return
     const delay = Math.min(1000 * 2 ** attempt, 15000)
     attempt += 1
     retryTimer = setTimeout(connect, delay)
@@ -80,8 +85,20 @@ export function useStream<T>(
     { immediate: true },
   )
 
+  function onVisibilityChange() {
+    if (document.hidden) {
+      close()
+      status.value = 'closed'
+    } else if (!socket) {
+      attempt = 0
+      connect()
+    }
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
+
   onBeforeUnmount(() => {
     disposed = true
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     close()
   })
 

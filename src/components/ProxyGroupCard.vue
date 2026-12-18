@@ -175,4 +175,25 @@ const TYPE_LABELS: Record<string, string> = {
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
+
+@media (max-width: 640px) {
+  .group-header {
+    padding: 12px;
+  }
+
+  .now {
+    width: 100%;
+  }
+
+  .now-name {
+    flex: 1;
+    max-width: none;
+  }
+
+  .nodes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 0 12px 12px;
+  }
+}
 </style>

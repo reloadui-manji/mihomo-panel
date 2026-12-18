@@ -169,9 +169,10 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
 
 .row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
@@ -191,7 +192,7 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
 }
 
 .wide {
-  width: min(360px, 60%);
+  width: min(360px, 100%);
 }
 
 .actions {

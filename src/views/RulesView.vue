@@ -104,10 +104,10 @@ async function updateAll() {
     <section class="card table-card">
       <p v-if="!visible.length" class="empty">{{ loading ? '加载中…' : '没有规则' }}</p>
       <div v-else class="table-wrap">
-        <table>
+        <table class="stack-table">
           <thead>
             <tr>
-              <th>#</th>
+              <th class="col-wide">#</th>
               <th>类型</th>
               <th>内容</th>
               <th>策略</th>
@@ -115,13 +115,13 @@ async function updateAll() {
           </thead>
           <tbody>
             <tr v-for="{ rule, index } in visible" :key="index">
-              <td class="muted">{{ index + 1 }}</td>
-              <td><span class="badge">{{ rule.type }}</span></td>
-              <td class="wrap">
+              <td class="muted col-wide">{{ index + 1 }}</td>
+              <td data-label="类型"><span class="badge">{{ rule.type }}</span></td>
+              <td class="wrap" data-label="内容">
                 {{ rule.payload }}
                 <span v-if="rule.size && rule.size > 0" class="muted">（{{ rule.size }} 条）</span>
               </td>
-              <td>{{ rule.proxy }}</td>
+              <td data-label="策略">{{ rule.proxy }}</td>
             </tr>
           </tbody>
         </table>
@@ -139,9 +139,6 @@ async function updateAll() {
   font-weight: 400;
 }
 
-.search {
-  width: 240px;
-}
 
 .section-header {
   margin-bottom: 8px;

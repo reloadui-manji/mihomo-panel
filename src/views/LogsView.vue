@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { LogEntry, LogLevel } from '../api/mihomo'
 import { useStream } from '../composables/useStream'
 
@@ -9,15 +9,33 @@ interface Line extends LogEntry {
 }
 
 const MAX_LINES = 1000
+/** Lines rendered at once; the rest stay in memory until asked for. */
+const PAGE = 200
 const LEVEL_KEY = 'mihomo-panel:log-level'
 
 const level = ref<LogLevel>((localStorage.getItem(LEVEL_KEY) as LogLevel | null) ?? 'info')
 watch(level, (value) => localStorage.setItem(LEVEL_KEY, value))
 
-const lines = ref<Line[]>([])
+// Plain (non-deep) state: log lines never change after they arrive.
+const lines = shallowRef<Line[]>([])
 const paused = ref(false)
 const search = ref('')
+const limit = ref(PAGE)
 let nextId = 1
+
+// At debug level mihomo can send hundreds of lines a second. Collect them and
+// update the page at most a few times a second instead of once per line.
+let pending: Line[] = []
+let flushTimer: ReturnType<typeof setTimeout> | undefined
+
+function flush() {
+  flushTimer = undefined
+  if (!pending.length) return
+  const merged = pending.reverse().concat(lines.value)
+  pending = []
+  if (merged.length > MAX_LINES) merged.length = MAX_LINES
+  lines.value = merged
+}
 
 const query = computed(() => ({ level: level.value }))
 
@@ -25,16 +43,28 @@ const { status } = useStream<LogEntry>(
   '/logs',
   (entry) => {
     if (paused.value) return
-    lines.value.unshift({ ...entry, id: nextId++, time: new Date().toLocaleTimeString() })
-    if (lines.value.length > MAX_LINES) lines.value.length = MAX_LINES
+    pending.push({ ...entry, id: nextId++, time: new Date().toLocaleTimeString() })
+    flushTimer ??= setTimeout(flush, 250)
   },
   query,
 )
 
-const visible = computed(() => {
+onBeforeUnmount(() => clearTimeout(flushTimer))
+
+function clear() {
+  pending = []
+  lines.value = []
+  limit.value = PAGE
+}
+
+watch(search, () => (limit.value = PAGE))
+
+const matches = computed(() => {
   const q = search.value.trim().toLowerCase()
   return q ? lines.value.filter((l) => l.payload.toLowerCase().includes(q)) : lines.value
 })
+
+const visible = computed(() => matches.value.slice(0, limit.value))
 
 const levels: LogLevel[] = ['debug', 'info', 'warning', 'error']
 </script>
@@ -49,7 +79,7 @@ const levels: LogLevel[] = ['debug', 'info', 'warning', 'error']
           <option v-for="l in levels" :key="l" :value="l">{{ l }}</option>
         </select>
         <button @click="paused = !paused">{{ paused ? '继续' : '暂停' }}</button>
-        <button @click="lines = []">清空</button>
+        <button @click="clear">清空</button>
       </div>
     </div>
 
@@ -62,14 +92,14 @@ const levels: LogLevel[] = ['debug', 'info', 'warning', 'error']
           <span class="payload">{{ line.payload }}</span>
         </li>
       </ol>
+      <div v-if="matches.length > visible.length" class="more">
+        <button @click="limit += PAGE">再显示 {{ Math.min(PAGE, matches.length - visible.length) }} 条（共 {{ matches.length }} 条）</button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.search {
-  width: 220px;
-}
 
 .log-card {
   padding: 8px 0;
@@ -122,5 +152,24 @@ const levels: LogLevel[] = ['debug', 'info', 'warning', 'error']
 
 .payload {
   word-break: break-all;
+}
+
+.more {
+  padding: 12px;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .time {
+    display: none;
+  }
+
+  .log li {
+    padding: 3px 12px;
+  }
+
+  .level {
+    width: auto;
+  }
 }
 </style>

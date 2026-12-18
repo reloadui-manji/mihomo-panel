@@ -39,7 +39,7 @@ useStream<ConnectionsSnapshot>(
       connections: snap.connections?.length ?? 0,
     }
   },
-  ref({ interval: 2000 }),
+  ref({ interval: 3000 }),
 )
 
 onMounted(async () => {

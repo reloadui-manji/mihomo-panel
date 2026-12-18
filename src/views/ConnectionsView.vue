@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { api, type Connection, type ConnectionsSnapshot } from '../api/mihomo'
 import { useStream } from '../composables/useStream'
 import { attempt } from '../composables/toast'
@@ -18,6 +18,9 @@ const search = ref('')
 const sortKey = ref<SortKey>('start')
 /** Source device (client IP) to show; empty shows every device. */
 const source = ref('')
+/** Re-rendering thousands of live rows every second is slow, so cap them. */
+const PAGE = 200
+const limit = ref(PAGE)
 const now = ref(Date.now())
 
 let previous = new Map<string, Connection>()
@@ -80,6 +83,8 @@ const fromSource = computed(() =>
   source.value ? rows.value.filter((c) => c.metadata.sourceIP === source.value) : rows.value,
 )
 
+watch([search, source, sortKey], () => (limit.value = PAGE))
+
 const visible = computed(() => {
   const q = search.value.trim().toLowerCase()
   const filtered = q
@@ -105,6 +110,8 @@ const visible = computed(() => {
   }
   return sorted
 })
+
+const shown = computed(() => visible.value.slice(0, limit.value))
 
 async function closeOne(id: string) {
   await attempt(() => api.closeConnection(id))
@@ -152,43 +159,46 @@ async function closeAll() {
       <p v-if="status !== 'open' && !rows.length" class="empty">正在连接…</p>
       <p v-else-if="!visible.length" class="empty">没有连接</p>
       <div v-else class="table-wrap">
-        <table>
+        <table class="stack-table">
           <thead>
             <tr>
               <th>主机</th>
-              <th>类型</th>
+              <th class="col-wide">类型</th>
               <th>规则</th>
               <th>链路</th>
               <th>↓ 速度</th>
               <th>↑ 速度</th>
-              <th>↓ 流量</th>
-              <th>↑ 流量</th>
-              <th>时长</th>
+              <th class="col-wide">↓ 流量</th>
+              <th class="col-wide">↑ 流量</th>
+              <th class="col-wide">时长</th>
               <th>来源</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in visible" :key="c.id">
-              <td class="host" :title="host(c)">{{ host(c) }}</td>
-              <td><span class="badge">{{ c.metadata.network }}</span> <span class="muted">{{ c.metadata.type }}</span></td>
-              <td>{{ rule(c) }}</td>
-              <td>{{ chain(c) }}</td>
-              <td>{{ formatSpeed(c.downSpeed) }}</td>
-              <td>{{ formatSpeed(c.upSpeed) }}</td>
-              <td>{{ formatBytes(c.download) }}</td>
-              <td>{{ formatBytes(c.upload) }}</td>
-              <td class="muted">{{ formatDuration(c.start, now) }}</td>
-              <td>
+            <tr v-for="c in shown" :key="c.id">
+              <td class="host stack-title" :title="host(c)">{{ host(c) }}</td>
+              <td class="col-wide" data-label="类型"><span class="badge">{{ c.metadata.network }}</span> <span class="muted">{{ c.metadata.type }}</span></td>
+              <td data-label="规则">{{ rule(c) }}</td>
+              <td data-label="链路">{{ chain(c) }}</td>
+              <td data-label="↓ 速度">{{ formatSpeed(c.downSpeed) }}</td>
+              <td data-label="↑ 速度">{{ formatSpeed(c.upSpeed) }}</td>
+              <td class="col-wide" data-label="↓ 流量">{{ formatBytes(c.download) }}</td>
+              <td class="col-wide" data-label="↑ 流量">{{ formatBytes(c.upload) }}</td>
+              <td class="col-wide muted" data-label="时长">{{ formatDuration(c.start, now) }}</td>
+              <td data-label="来源">
                 <button class="link" title="只看这台设备" @click="source = c.metadata.sourceIP">
                   {{ c.metadata.sourceIP }}
                 </button>
                 <span v-if="c.metadata.process" class="muted"> {{ c.metadata.process }}</span>
               </td>
-              <td><button class="small danger" title="断开" @click="closeOne(c.id)">×</button></td>
+              <td class="stack-action"><button class="small danger" title="断开" @click="closeOne(c.id)">×</button></td>
             </tr>
           </tbody>
         </table>
+        <div v-if="visible.length > shown.length" class="more">
+          <button @click="limit += PAGE">再显示 {{ Math.min(PAGE, visible.length - shown.length) }} 条（共 {{ visible.length }} 条）</button>
+        </div>
       </div>
     </div>
   </div>
@@ -200,9 +210,6 @@ async function closeAll() {
   font-weight: 400;
 }
 
-.search {
-  width: 240px;
-}
 
 .table-card {
   padding: 0;
@@ -217,6 +224,11 @@ async function closeAll() {
 
 .link:hover:not(:disabled) {
   text-decoration: underline;
+}
+
+.more {
+  padding: 12px;
+  text-align: center;
 }
 
 .host {
