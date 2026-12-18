@@ -45,7 +45,8 @@ describe('core upgrade', () => {
     })
     const wrapper = mount(ConfigView)
     await flushPromises()
-    await wrapper.find('select option[value="alpha"]').setSelected()
+    const channelSelect = wrapper.findAll('select').find((s) => s.find('option[value="alpha"]').exists())!
+    await channelSelect.setValue('alpha')
     await button(wrapper).trigger('click')
     await flushPromises()
 
