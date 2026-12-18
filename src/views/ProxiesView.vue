@@ -99,6 +99,19 @@ async function testNode(name: string) {
   }
 }
 
+const modes: { value: Mode; label: string }[] = [
+  { value: 'rule', label: '规则' },
+  { value: 'global', label: '全局' },
+  { value: 'direct', label: '直连' },
+]
+
+async function setMode(value: Mode) {
+  if (mode.value === value) return
+  const label = modes.find((m) => m.value === value)?.label
+  const ok = await attempt(() => api.patchConfigs({ mode: value }), `已切换为${label}模式`)
+  if (ok) mode.value = value
+}
+
 async function providerAction(provider: ProxyProvider, kind: 'update' | 'check') {
   busyProviders.add(provider.name)
   const ok = await attempt(
@@ -123,6 +136,11 @@ function usage(p: ProxyProvider): string {
     <div class="page-header">
       <h1>代理</h1>
       <div class="toolbar">
+        <div class="segmented" title="代理模式">
+          <button v-for="m in modes" :key="m.value" :class="{ on: mode === m.value }" @click="setMode(m.value)">
+            {{ m.label }}
+          </button>
+        </div>
         <label class="muted check"><input v-model="sortByDelay" type="checkbox" /> 按延迟排序</label>
         <button :disabled="loading" @click="load">{{ loading ? '刷新中…' : '刷新' }}</button>
       </div>
@@ -130,21 +148,23 @@ function usage(p: ProxyProvider): string {
 
     <p v-if="!loading && !groups.length" class="card empty">没有找到代理组</p>
 
-    <ProxyGroupCard
-      v-for="group in groups"
-      :key="group.name"
-      :group="group"
-      :proxies="proxies"
-      :delay-of="delayOf"
-      :sort-by-delay="sortByDelay"
-      :open="openGroups.has(group.name)"
-      :testing="testingGroups.has(group.name)"
-      :testing-nodes="testingNodes"
-      @toggle="toggle(group.name)"
-      @test="testGroup(group)"
-      @test-node="testNode"
-      @select="select(group, $event)"
-    />
+    <div class="groups">
+      <ProxyGroupCard
+        v-for="group in groups"
+        :key="group.name"
+        :group="group"
+        :proxies="proxies"
+        :delay-of="delayOf"
+        :sort-by-delay="sortByDelay"
+        :open="openGroups.has(group.name)"
+        :testing="testingGroups.has(group.name)"
+        :testing-nodes="testingNodes"
+        @toggle="toggle(group.name)"
+        @test="testGroup(group)"
+        @test-node="testNode"
+        @select="select(group, $event)"
+      />
+    </div>
 
     <section v-if="providers.length" class="card">
       <h2>代理集合（proxy-providers）</h2>
@@ -180,6 +200,26 @@ function usage(p: ProxyProvider): string {
 </template>
 
 <style scoped>
+/* Group cards: one column on narrow screens, two or three as the window widens. */
+.groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1500px) {
+  .groups {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .check {
   display: flex;
   align-items: center;

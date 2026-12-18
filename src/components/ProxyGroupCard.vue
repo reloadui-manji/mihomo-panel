@@ -108,9 +108,15 @@ const TYPE_LABELS: Record<string, string> = {
   min-width: 0;
 }
 
+.title h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .now-name {
   color: var(--text-2);
-  max-width: 260px;
+  max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -129,7 +135,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 .nodes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 8px;
   padding: 0 16px 16px;
 }

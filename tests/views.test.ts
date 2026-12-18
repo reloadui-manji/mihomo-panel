@@ -61,6 +61,20 @@ describe('ProxiesView', () => {
     expect(proxyGroup.find('.node.current .node-name').text()).toBe('HK')
   })
 
+  it('switches the proxy mode from the proxies page and shows GLOBAL in global mode', async () => {
+    const calls = controller()
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const global = wrapper.findAll('.segmented button').find((b) => b.text() === '全局')!
+    await global.trigger('click')
+    await flushPromises()
+    const patch = calls.find((c) => c.method === 'PATCH')!
+    expect(patch.path).toBe('/configs')
+    expect(patch.body).toEqual({ mode: 'global' })
+    expect(global.classes()).toContain('on')
+    expect(wrapper.findAll('.group h2').map((h) => h.text())[0]).toBe('GLOBAL')
+  })
+
   it('does not let users click members of an automatic group', async () => {
     const calls = controller()
     const wrapper = mount(ProxiesView)
