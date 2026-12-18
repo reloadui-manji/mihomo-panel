@@ -6,10 +6,18 @@ import ProxyGroupCard from '../components/ProxyGroupCard.vue'
 import { settings } from '../composables/settings'
 import { attempt, toast } from '../composables/toast'
 import { ApiError } from '../api/client'
-import { formatBytes, lastDelay } from '../format'
+import { DELAY_FAILED, DELAY_TIMEOUT, formatBytes, lastDelay } from '../format'
 
 const proxies = ref<Record<string, Proxy>>({})
 const providers = ref<ProxyProvider[]>([])
+/**
+ * Node name → the provider it comes from. mihomo's /proxies/{name}/delay only
+ * knows nodes written in the config file; subscription nodes have to be tested
+ * through their provider.
+ */
+const providerOf = ref(new Map<string, string>())
+/** Why a node's last test failed, shown when hovering its result. */
+const failures = reactive<Record<string, string>>({})
 const mode = ref<Mode>('rule')
 const loading = ref(false)
 const sortByDelay = ref(false)
@@ -50,10 +58,17 @@ async function load() {
     const [p, c, prov] = await Promise.all([api.proxies(), api.configs(), api.proxyProviders()])
     proxies.value = p.proxies
     mode.value = c.mode
+    const owners = new Map<string, string>()
+    for (const provider of Object.values(prov.providers)) {
+      if (provider.vehicleType === 'Compatible') continue
+      for (const node of provider.proxies ?? []) owners.set(node.name, provider.name)
+    }
+    providerOf.value = owners
     providers.value = Object.values(prov.providers)
       .filter((x) => x.vehicleType !== 'Compatible')
       .sort((a, b) => a.name.localeCompare(b.name))
     for (const key of Object.keys(measured)) delete measured[key]
+    for (const key of Object.keys(failures)) delete failures[key]
     if (openGroups.size === 0 && groups.value[0]) openGroups.add(groups.value[0].name)
   } catch (error) {
     toast(error instanceof Error ? error.message : String(error), 'error')
@@ -101,7 +116,15 @@ async function testGroup(group: Proxy) {
   try {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, names.length) }, worker))
     if (unreachable) toast(unreachable, 'error')
-    else if (names.length && !reached) toast(`${group.name} 的节点全部超时，可以在配置页换个测速地址或调大超时`, 'error')
+    else if (names.length && !reached) {
+      const allTimedOut = names.every((n) => measured[n] === DELAY_TIMEOUT)
+      toast(
+        allTimedOut
+          ? `${group.name} 的节点全部超时，可以在配置页换个测速地址或调大超时`
+          : `${group.name} 的节点都没测通，鼠标停在“失败”上可以看到 mihomo 给的原因`,
+        'error',
+      )
+    }
     // Automatic groups pick a node from the new results; show their choice.
     if (group.type !== 'Selector') await refreshProxies()
   } finally {
@@ -120,18 +143,38 @@ async function refreshProxies() {
 
 /**
  * Test one node. Returns true when it answered, an error message when the
- * controller itself can't be reached, and false when the node timed out.
+ * controller itself can't be reached, and false when the node failed.
  */
 async function testNode(name: string): Promise<boolean | string> {
   if (testingNodes.has(name)) return false
   testingNodes.add(name)
+  delete failures[name]
+  const provider = providerOf.value.get(name)
   try {
-    const { delay } = await api.proxyDelay(name, settings.testUrl, settings.testTimeout)
-    measured[name] = delay > 0 ? delay : -1
-    return delay > 0
+    const { delay } = provider
+      ? await api.providerProxyDelay(provider, name, settings.testUrl, settings.testTimeout)
+      : await api.proxyDelay(name, settings.testUrl, settings.testTimeout)
+    if (delay > 0) {
+      measured[name] = delay
+      return true
+    }
+    measured[name] = DELAY_FAILED
+    failures[name] = 'mihomo 没有返回延迟'
+    return false
   } catch (error) {
-    measured[name] = -1
-    return error instanceof ApiError && error.status === 0 ? error.message : false
+    if (error instanceof ApiError && error.status === 0) {
+      measured[name] = DELAY_FAILED
+      failures[name] = error.message
+      return error.message
+    }
+    const timedOut = error instanceof ApiError && error.status === 504
+    measured[name] = timedOut ? DELAY_TIMEOUT : DELAY_FAILED
+    failures[name] = timedOut
+      ? `${settings.testTimeout} 毫秒内没有测通`
+      : error instanceof Error
+        ? error.message
+        : String(error)
+    return false
   } finally {
     testingNodes.delete(name)
   }
@@ -197,6 +240,7 @@ function usage(p: ProxyProvider): string {
         :open="openGroups.has(group.name)"
         :testing="testingGroups.has(group.name)"
         :testing-nodes="testingNodes"
+        :failures="failures"
         @toggle="toggle(group.name)"
         @test="testGroup(group)"
         @test-node="testNode"

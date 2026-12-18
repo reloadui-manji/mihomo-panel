@@ -106,6 +106,43 @@ describe('ProxiesView', () => {
     expect(auto.find('.node-delay').text()).toBe('超时')
   })
 
+  it('tests subscription nodes through their provider and explains failures', async () => {
+    const withSub = structuredClone(proxies) as Record<string, any>
+    withSub.Proxy.all = ['JP', 'SG', 'US']
+    withSub.SG = { name: 'SG', type: 'Shadowsocks', history: [] }
+    withSub.US = { name: 'US', type: 'Shadowsocks', history: [] }
+    const calls = mockFetch((call) => {
+      if (call.path === '/proxies') return { body: { proxies: withSub } }
+      if (call.path === '/configs') return { body: { mode: 'rule' } }
+      if (call.path === '/providers/proxies')
+        return {
+          body: {
+            providers: {
+              sub: { name: 'sub', type: 'Proxy', vehicleType: 'HTTP', proxies: [withSub.SG, withSub.US] },
+              default: { name: 'default', type: 'Proxy', vehicleType: 'Compatible', proxies: [withSub.JP] },
+            },
+          },
+        }
+      if (call.path === '/proxies/JP/delay') return { body: { delay: 120 } }
+      if (call.path === '/providers/proxies/sub/SG/healthcheck') return { body: { delay: 88 } }
+      if (call.path === '/providers/proxies/sub/US/healthcheck')
+        return { status: 503, body: { message: 'An error occurred in the delay test' } }
+      return { status: 404, body: { message: 'resource not found' } }
+    })
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const proxyGroup = wrapper.findAll('.group')[1]
+    await proxyGroup.find('.group-header').trigger('click')
+    await proxyGroup.find('.group-header button').trigger('click')
+    await flushPromises()
+    expect(calls.some((c) => c.path === '/proxies/SG/delay')).toBe(false)
+    const node = (n: string) => proxyGroup.findAll('.node').find((x) => x.find('.node-name').text() === n)!
+    expect(node('SG').find('.node-delay').text()).toBe('88 ms')
+    expect(node('JP').find('.node-delay').text()).toBe('120 ms')
+    expect(node('US').find('.node-delay').text()).toBe('失败')
+    expect(node('US').find('.node-delay').attributes('title')).toBe('An error occurred in the delay test')
+  })
+
   it('tests a single node inside an automatic group', async () => {
     const calls = controller()
     const wrapper = mount(ProxiesView)

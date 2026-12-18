@@ -11,6 +11,7 @@ const props = defineProps<{
   open: boolean
   testing: boolean
   testingNodes: Set<string>
+  failures?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -77,7 +78,7 @@ const TYPE_LABELS: Record<string, string> = {
             class="node-delay"
             :class="delayClass(delayOf(name))"
             role="button"
-            title="单独测速"
+            :title="failures?.[name] ?? '单独测速'"
             @click.stop="emit('testNode', name)"
           >
             {{ testingNodes.has(name) ? '…' : delayText(delayOf(name)) }}

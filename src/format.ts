@@ -22,10 +22,16 @@ export function formatDuration(since: string, now = Date.now()): string {
 }
 
 /** CSS class for a latency value: 0 means untested or failed. */
-/** Latency label: milliseconds, 超时 for a failed test (negative), 测速 when untested. */
+/** Marks in place of a latency: the test timed out, or mihomo reported an error. */
+export const DELAY_TIMEOUT = -1
+export const DELAY_FAILED = -2
+
+/** Latency label: milliseconds, 超时 / 失败 for a failed test, 测速 when untested. */
 export function delayText(delay: number | undefined): string {
   if (!delay) return '测速'
-  return delay < 0 ? '超时' : `${delay} ms`
+  if (delay === DELAY_TIMEOUT) return '超时'
+  if (delay < 0) return '失败'
+  return `${delay} ms`
 }
 
 export function delayClass(delay: number | undefined): string {
