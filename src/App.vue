@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { activeBackend, activeIndex, backends, selectBackend } from './api/backend'
-import { api } from './api/mihomo'
+import { coreVersion as version, watchCoreVersion } from './composables/coreVersion'
 import { toasts } from './composables/toast'
 
 const route = useRoute()
 const router = useRouter()
-const version = ref('')
 
 const links = [
   { to: '/', label: '概览' },
@@ -18,19 +17,7 @@ const links = [
   { to: '/config', label: '配置' },
 ]
 
-watch(
-  () => activeBackend.value?.url,
-  async () => {
-    version.value = ''
-    if (!activeBackend.value) return
-    try {
-      version.value = (await api.version()).version
-    } catch {
-      version.value = ''
-    }
-  },
-  { immediate: true },
-)
+watchCoreVersion()
 
 function label(url: string): string {
   return url.replace(/^https?:\/\//, '')

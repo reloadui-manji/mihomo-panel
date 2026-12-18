@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { activeBackend } from '../api/backend'
-import { api, type Configs, type LogLevel, type Mode } from '../api/mihomo'
+import { api, type Configs, type LogLevel, type Mode, type UpgradeChannel } from '../api/mihomo'
+import { coreVersion, refreshCoreVersion } from '../composables/coreVersion'
 import { resetSettings, settings } from '../composables/settings'
 import { attempt, toast } from '../composables/toast'
+import { ApiError } from '../api/client'
 
 const config = ref<Configs | null>(null)
 const busy = ref('')
@@ -40,6 +42,72 @@ const modes: { value: Mode; label: string }[] = [
   { value: 'global', label: '全局' },
   { value: 'direct', label: '直连' },
 ]
+const channels: { value: UpgradeChannel; label: string }[] = [
+  { value: 'auto', label: '自动（跟当前版本）' },
+  { value: 'release', label: '正式版' },
+  { value: 'alpha', label: '测试版（alpha）' },
+]
+const channel = ref<UpgradeChannel>('auto')
+const force = ref(false)
+/** Progress line shown under the upgrade button. */
+const upgradeNote = ref('')
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** After an upgrade mihomo restarts itself; wait until it answers again. */
+async function waitForRestart(before: string): Promise<string> {
+  const started = Date.now()
+  let wentDown = false
+  while (Date.now() - started < 90_000) {
+    await sleep(2000)
+    try {
+      const { version } = await api.version()
+      if (wentDown || version !== before || Date.now() - started > 10_000) return version
+    } catch {
+      wentDown = true
+    }
+  }
+  return ''
+}
+
+async function upgradeCore() {
+  const label = channels.find((c) => c.value === channel.value)?.label ?? ''
+  const text = `把 mihomo 核心更新到最新${channel.value === 'auto' ? '' : label}版本？\n下载完成后核心会自动重启，现有连接会断开。`
+  if (!confirm(text)) return
+  const before = coreVersion.value
+  busy.value = 'upgrade'
+  upgradeNote.value = '正在下载新版本…'
+  try {
+    await api.upgradeCore(channel.value, force.value)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (/already using latest version/i.test(message)) {
+      upgradeNote.value = ''
+      toast(`已经是最新版本${before ? ` ${before}` : ''}，不需要更新`)
+    } else if (error instanceof ApiError && error.status === 404) {
+      upgradeNote.value = ''
+      toast('这个 mihomo 不支持在线更新核心', 'error')
+    } else {
+      upgradeNote.value = ''
+      toast(`更新失败：${message}`, 'error')
+    }
+    busy.value = ''
+    return
+  }
+  upgradeNote.value = '新版本已下载，核心正在重启…'
+  const after = await waitForRestart(before)
+  busy.value = ''
+  if (!after) {
+    upgradeNote.value = ''
+    toast('核心重启后还没有响应，请稍后刷新页面看看', 'error')
+    return
+  }
+  upgradeNote.value = ''
+  await refreshCoreVersion()
+  toast(after === before ? `核心已重启，版本 ${after}` : `已更新到 mihomo ${after}`)
+  await load()
+}
+
 const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
 </script>
 
@@ -130,6 +198,33 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
         >
           重启内核
         </button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>更新核心</h2>
+      <p class="muted note">让 mihomo 从 GitHub 下载最新核心并替换自己，完成后自动重启。如果 mihomo 是用 Docker 或软件包管理器装的，建议用原来的方式更新，不然重建容器或升级软件包时会被换回去。</p>
+      <div class="rows">
+        <div class="row">
+          <span>当前版本</span>
+          <span class="muted">{{ coreVersion || '—' }}</span>
+        </div>
+        <label class="row">
+          <span>更新渠道</span>
+          <select v-model="channel">
+            <option v-for="c in channels" :key="c.value" :value="c.value">{{ c.label }}</option>
+          </select>
+        </label>
+        <label class="row">
+          <span>已是最新版本时也重新安装</span>
+          <input v-model="force" type="checkbox" />
+        </label>
+      </div>
+      <div class="toolbar actions">
+        <button class="primary" :disabled="!!busy" @click="upgradeCore">
+          {{ busy === 'upgrade' ? '更新中…' : '更新核心' }}
+        </button>
+        <span v-if="upgradeNote" class="muted">{{ upgradeNote }}</span>
       </div>
     </section>
 

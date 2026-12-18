@@ -115,6 +115,8 @@ export interface LogEntry {
   payload: string
 }
 
+export type UpgradeChannel = 'auto' | 'release' | 'alpha'
+
 // ---- REST calls -------------------------------------------------------------
 
 const enc = encodeURIComponent
@@ -130,6 +132,17 @@ export const api = {
     request('/configs', { method: 'PUT', query: { force: true }, body: { path: '', payload: '' } }),
   updateGeo: () => request('/configs/geo', { method: 'POST', body: {} }),
   restart: () => request('/restart', { method: 'POST', body: {} }),
+  /**
+   * Download the newest core, replace the binary and restart. `auto` follows
+   * the running build (alpha builds stay on alpha). mihomo answers before it
+   * restarts, and with an error when the core is already the newest.
+   */
+  upgradeCore: (channel: UpgradeChannel, force = false) =>
+    request<{ status?: string }>('/upgrade', {
+      method: 'POST',
+      query: { channel: channel === 'auto' ? undefined : channel, force: force || undefined },
+      body: { path: '', payload: '' },
+    }),
   flushFakeIP: () => request('/cache/fakeip/flush', { method: 'POST' }),
   flushDNS: () => request('/cache/dns/flush', { method: 'POST' }),
 
