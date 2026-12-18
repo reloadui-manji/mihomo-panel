@@ -1,0 +1,194 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { activeBackend } from '../api/backend'
+import { api, type Mode, type Proxy, type ProxyProvider } from '../api/mihomo'
+import ProxyGroupCard from '../components/ProxyGroupCard.vue'
+import { settings } from '../composables/settings'
+import { attempt, toast } from '../composables/toast'
+import { formatBytes, lastDelay } from '../format'
+
+const proxies = ref<Record<string, Proxy>>({})
+const providers = ref<ProxyProvider[]>([])
+const mode = ref<Mode>('rule')
+const loading = ref(false)
+const sortByDelay = ref(false)
+
+/** Latencies measured in this page, newer than what /proxies reported. */
+const measured = reactive<Record<string, number>>({})
+const openGroups = reactive(new Set<string>())
+const testingGroups = reactive(new Set<string>())
+const testingNodes = reactive(new Set<string>())
+const busyProviders = reactive(new Set<string>())
+
+const GROUP_TYPES = new Set(['Selector', 'URLTest', 'Fallback', 'LoadBalance', 'Relay'])
+
+const groups = computed(() => {
+  const all = proxies.value
+  // GLOBAL.all lists groups in config order; fall back to object order.
+  const order = all.GLOBAL?.all ?? Object.keys(all)
+  const list = order
+    .map((name) => all[name])
+    .filter((p): p is Proxy => !!p && GROUP_TYPES.has(p.type) && p.name !== 'GLOBAL')
+    .filter((p) => !(settings.hideHiddenGroups && p.hidden))
+  if (mode.value === 'global' && all.GLOBAL) list.unshift(all.GLOBAL)
+  return list
+})
+
+function delayOf(name: string, depth = 0): number {
+  if (name in measured) return measured[name]
+  const proxy = proxies.value[name]
+  if (!proxy) return 0
+  // A group's latency is that of its current member (depth guards odd configs).
+  if (proxy.all && proxy.now && proxy.now !== name && depth < 8) return delayOf(proxy.now, depth + 1)
+  return lastDelay(proxy.history)
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const [p, c, prov] = await Promise.all([api.proxies(), api.configs(), api.proxyProviders()])
+    proxies.value = p.proxies
+    mode.value = c.mode
+    providers.value = Object.values(prov.providers)
+      .filter((x) => x.vehicleType !== 'Compatible')
+      .sort((a, b) => a.name.localeCompare(b.name))
+    for (const key of Object.keys(measured)) delete measured[key]
+    if (openGroups.size === 0 && groups.value[0]) openGroups.add(groups.value[0].name)
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error), 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+watch(() => activeBackend.value?.url, load)
+
+function toggle(name: string) {
+  if (openGroups.has(name)) openGroups.delete(name)
+  else openGroups.add(name)
+}
+
+async function select(group: Proxy, name: string) {
+  if (group.type !== 'Selector' || group.now === name) return
+  const ok = await attempt(() => api.selectProxy(group.name, name))
+  if (ok) group.now = name
+}
+
+async function testGroup(group: Proxy) {
+  testingGroups.add(group.name)
+  try {
+    const result = await api.groupDelay(group.name, settings.testUrl, settings.testTimeout)
+    for (const name of group.all ?? []) measured[name] = result[name] ?? 0
+  } catch (error) {
+    toast(`${group.name} 测速失败：${error instanceof Error ? error.message : error}`, 'error')
+  } finally {
+    testingGroups.delete(group.name)
+  }
+}
+
+async function testNode(name: string) {
+  if (testingNodes.has(name)) return
+  testingNodes.add(name)
+  try {
+    measured[name] = (await api.proxyDelay(name, settings.testUrl, settings.testTimeout)).delay
+  } catch {
+    measured[name] = 0
+  } finally {
+    testingNodes.delete(name)
+  }
+}
+
+async function providerAction(provider: ProxyProvider, kind: 'update' | 'check') {
+  busyProviders.add(provider.name)
+  const ok = await attempt(
+    () => (kind === 'update' ? api.updateProxyProvider(provider.name) : api.healthcheckProxyProvider(provider.name)),
+    kind === 'update' ? `${provider.name} 已更新` : `${provider.name} 健康检查完成`,
+  )
+  busyProviders.delete(provider.name)
+  if (ok) await load()
+}
+
+function usage(p: ProxyProvider): string {
+  const info = p.subscriptionInfo
+  if (!info?.Total) return ''
+  const used = (info.Upload ?? 0) + (info.Download ?? 0)
+  const expire = info.Expire ? `，到期 ${new Date(info.Expire * 1000).toLocaleDateString()}` : ''
+  return `已用 ${formatBytes(used)} / ${formatBytes(info.Total)}${expire}`
+}
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-header">
+      <h1>代理</h1>
+      <div class="toolbar">
+        <label class="muted check"><input v-model="sortByDelay" type="checkbox" /> 按延迟排序</label>
+        <button :disabled="loading" @click="load">{{ loading ? '刷新中…' : '刷新' }}</button>
+      </div>
+    </div>
+
+    <p v-if="!loading && !groups.length" class="card empty">没有找到代理组</p>
+
+    <ProxyGroupCard
+      v-for="group in groups"
+      :key="group.name"
+      :group="group"
+      :proxies="proxies"
+      :delay-of="delayOf"
+      :sort-by-delay="sortByDelay"
+      :open="openGroups.has(group.name)"
+      :testing="testingGroups.has(group.name)"
+      :testing-nodes="testingNodes"
+      @toggle="toggle(group.name)"
+      @test="testGroup(group)"
+      @test-node="testNode"
+      @select="select(group, $event)"
+    />
+
+    <section v-if="providers.length" class="card">
+      <h2>代理集合（proxy-providers）</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th>类型</th>
+              <th>节点数</th>
+              <th>订阅</th>
+              <th>更新时间</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="p in providers" :key="p.name">
+              <td>{{ p.name }}</td>
+              <td><span class="badge">{{ p.vehicleType }}</span></td>
+              <td>{{ p.proxies.length }}</td>
+              <td class="muted">{{ usage(p) }}</td>
+              <td class="muted">{{ p.updatedAt ? new Date(p.updatedAt).toLocaleString() : '' }}</td>
+              <td class="actions">
+                <button class="small" :disabled="busyProviders.has(p.name)" @click="providerAction(p, 'check')">健康检查</button>
+                <button class="small" :disabled="busyProviders.has(p.name)" @click="providerAction(p, 'update')">更新</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+</style>

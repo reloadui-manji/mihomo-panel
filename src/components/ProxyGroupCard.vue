@@ -1,0 +1,178 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { Proxy } from '../api/mihomo'
+import { delayClass } from '../format'
+
+const props = defineProps<{
+  group: Proxy
+  proxies: Record<string, Proxy>
+  delayOf: (name: string) => number
+  sortByDelay: boolean
+  open: boolean
+  testing: boolean
+  testingNodes: Set<string>
+}>()
+
+const emit = defineEmits<{
+  toggle: []
+  test: []
+  testNode: [name: string]
+  select: [name: string]
+}>()
+
+const selectable = computed(() => props.group.type === 'Selector')
+
+const members = computed(() => {
+  const names = [...(props.group.all ?? [])]
+  if (!props.sortByDelay) return names
+  const rank = (name: string) => props.delayOf(name) || Number.MAX_SAFE_INTEGER
+  return names.sort((a, b) => rank(a) - rank(b))
+})
+
+const nowDelay = computed(() => (props.group.now ? props.delayOf(props.group.now) : 0))
+
+const TYPE_LABELS: Record<string, string> = {
+  Selector: '手动选择',
+  URLTest: '自动测速',
+  Fallback: '故障转移',
+  LoadBalance: '负载均衡',
+  Relay: '链式代理',
+}
+</script>
+
+<template>
+  <section class="card group">
+    <header class="group-header" @click="emit('toggle')">
+      <div class="title">
+        <h2>{{ group.name }}</h2>
+        <span class="badge">{{ TYPE_LABELS[group.type] ?? group.type }}</span>
+        <span class="badge">{{ group.all?.length ?? 0 }}</span>
+      </div>
+      <div class="now">
+        <span class="now-name">{{ group.now || '—' }}</span>
+        <span v-if="group.now" :class="delayClass(nowDelay)">{{ nowDelay ? `${nowDelay} ms` : '' }}</span>
+        <button class="small" :disabled="testing" @click.stop="emit('test')">{{ testing ? '测速中…' : '测速' }}</button>
+        <span class="chevron" :class="{ open }">›</span>
+      </div>
+    </header>
+
+    <div v-if="open" class="nodes">
+      <button
+        v-for="name in members"
+        :key="name"
+        class="node"
+        :class="{ current: name === group.now, selectable }"
+        :disabled="!selectable"
+        :title="selectable ? `切换到 ${name}` : '此类型的组由 mihomo 自动选择'"
+        @click="emit('select', name)"
+      >
+        <span class="node-name">{{ name }}</span>
+        <span class="node-meta">
+          <span class="muted">{{ proxies[name]?.type ?? '' }}</span>
+          <span v-if="proxies[name]?.udp" class="badge">UDP</span>
+          <span
+            class="node-delay"
+            :class="delayClass(delayOf(name))"
+            role="button"
+            title="单独测速"
+            @click.stop="emit('testNode', name)"
+          >
+            {{ testingNodes.has(name) ? '…' : delayOf(name) ? `${delayOf(name)} ms` : '测速' }}
+          </span>
+        </span>
+      </button>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.group {
+  padding: 0;
+}
+
+.group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+
+.title,
+.now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.now-name {
+  color: var(--text-2);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  display: inline-block;
+  transition: transform 0.15s;
+  color: var(--text-3);
+  font-size: 18px;
+}
+
+.chevron.open {
+  transform: rotate(90deg);
+}
+
+.nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  padding: 0 16px 16px;
+}
+
+.node {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: left;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-color: transparent;
+  white-space: normal;
+}
+
+.node:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.node.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.node-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.node-delay {
+  margin-left: auto;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+</style>

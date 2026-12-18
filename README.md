@@ -1,0 +1,59 @@
+# mihomo panel
+
+一个轻量的 [mihomo](https://github.com/MetaCubeX/mihomo)（Clash.Meta 内核）网页控制面板，基于 Vue 3 + Vite + TypeScript。
+构建产物是纯静态文件，可以直接放进 mihomo 的 `external-ui` 目录，也可以部署到任意静态托管。
+
+## 功能
+
+- **概览**：实时上传/下载速度和最近 60 秒流量曲线、总流量、活动连接数、内存占用，一键切换规则 / 全局 / 直连模式
+- **代理**：按配置顺序列出代理组，手动选择节点，整组测速或单节点测速，按延迟排序；代理集合（proxy-providers）的订阅用量、更新和健康检查
+- **连接**：实时连接列表，显示主机、规则、链路、每条连接的速度和流量，支持搜索、排序、暂停、断开单个或全部连接
+- **规则**：规则列表搜索（大量规则分页渲染），规则集合（rule-providers）更新
+- **日志**：实时日志，可切换级别、过滤、暂停、清空
+- **配置**：修改运行中的模式、日志级别、混合端口、allow-lan、IPv6、TUN；重载配置文件、更新 GEO 数据库、清空 FakeIP / DNS 缓存、重启内核；测速地址和超时等面板设置
+- 支持保存多个后端并切换，自动跟随系统深色模式，窄屏可用
+
+## mihomo 配置
+
+在 mihomo 配置里开启外部控制器：
+
+```yaml
+external-controller: 127.0.0.1:9090
+secret: "你的密钥"        # 建议设置
+external-ui: ui            # 可选：让 mihomo 直接托管面板
+```
+
+## 开发
+
+需要 Node.js 22.12 或更新版本。
+
+```bash
+npm install
+npm run dev        # 本地开发，打开终端里显示的地址，填入控制器地址和密钥
+npm test           # 单元测试和页面测试
+npm run build      # 类型检查并构建到 dist/
+```
+
+## 部署
+
+**作为 external-ui 使用**：把 `dist/` 里的全部文件复制到 mihomo 工作目录下 `external-ui` 指向的文件夹（上面的例子是 `ui`），
+然后访问 `http://127.0.0.1:9090/ui/`。
+
+**单独托管**：把 `dist/` 放到任意静态服务器即可。所有路径都是相对路径，路由使用 hash 模式，不需要服务端重写。
+注意：从 HTTPS 页面连接 HTTP 的控制器会被浏览器当作混合内容拦截，这种情况请在本地打开面板，或给控制器配上 HTTPS。
+
+**链接预填后端**：访问时带上 `?hostname=127.0.0.1&port=9090&secret=xxx`，面板会自动保存并使用这个后端
+（与 yacd、metacubexd 的约定一致）。
+
+## 项目结构
+
+```
+src/
+  api/          backend.ts 后端管理 · client.ts 请求与 WebSocket 地址 · mihomo.ts 接口和类型
+  composables/  useStream 流式接口（自动重连）· settings 面板设置 · toast 提示
+  components/   流量曲线、代理组卡片
+  views/        各个页面
+tests/          vitest + happy-dom 测试，用模拟的 fetch 和 WebSocket 代替真实内核
+```
+
+接口参考：[mihomo API 文档](https://wiki.metacubex.one/api/)。

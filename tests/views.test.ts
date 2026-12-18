@@ -1,0 +1,138 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { saveBackend } from '../src/api/backend'
+import ConnectionsView from '../src/views/ConnectionsView.vue'
+import ProxiesView from '../src/views/ProxiesView.vue'
+import { FakeSocket, installFakeSocket, mockFetch } from './helpers'
+
+const proxies = {
+  GLOBAL: { name: 'GLOBAL', type: 'Selector', now: 'Proxy', all: ['Auto', 'Proxy', 'DIRECT'], history: [] },
+  Proxy: { name: 'Proxy', type: 'Selector', now: 'JP', all: ['JP', 'HK', 'Auto'], history: [] },
+  Auto: { name: 'Auto', type: 'URLTest', now: 'HK', all: ['JP', 'HK'], history: [] },
+  JP: { name: 'JP', type: 'Vmess', udp: true, history: [{ time: '', delay: 80 }] },
+  HK: { name: 'HK', type: 'Trojan', history: [{ time: '', delay: 320 }] },
+  DIRECT: { name: 'DIRECT', type: 'Direct', history: [] },
+}
+
+beforeEach(() => {
+  saveBackend({ url: 'http://127.0.0.1:9090', secret: '' })
+  installFakeSocket()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('ProxiesView', () => {
+  function controller() {
+    return mockFetch((call) => {
+      if (call.path === '/proxies') return { body: { proxies: structuredClone(proxies) } }
+      if (call.path === '/configs') return { body: { mode: 'rule', 'log-level': 'info' } }
+      if (call.path === '/providers/proxies') return { body: { providers: {} } }
+      if (call.path === '/group/Proxy/delay') return { body: { JP: 120, HK: 95 } }
+      return undefined
+    })
+  }
+
+  it('lists groups in config order and shows the current latency', async () => {
+    controller()
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const titles = wrapper.findAll('.group h2').map((h) => h.text())
+    expect(titles).toEqual(['Auto', 'Proxy'])
+    // Auto is opened first; its current member HK reports 320 ms.
+    expect(wrapper.find('.group .now').text()).toContain('HK')
+    expect(wrapper.find('.group .now').text()).toContain('320 ms')
+  })
+
+  it('switches a selector group with PUT /proxies/{group}', async () => {
+    const calls = controller()
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const proxyGroup = wrapper.findAll('.group')[1]
+    await proxyGroup.find('.group-header').trigger('click')
+    const hk = proxyGroup.findAll('.node').find((n) => n.find('.node-name').text() === 'HK')!
+    await hk.trigger('click')
+    await flushPromises()
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe('/proxies/Proxy')
+    expect(put.body).toEqual({ name: 'HK' })
+    expect(proxyGroup.find('.node.current .node-name').text()).toBe('HK')
+  })
+
+  it('does not let users click members of an automatic group', async () => {
+    const calls = controller()
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const autoNodes = wrapper.findAll('.group')[0].findAll('.node')
+    expect(autoNodes.every((n) => n.attributes('disabled') !== undefined)).toBe(true)
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('tests a whole group and shows the new latencies', async () => {
+    const calls = controller()
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const proxyGroup = wrapper.findAll('.group')[1]
+    await proxyGroup.find('.group-header').trigger('click')
+    await proxyGroup.find('.group-header button').trigger('click')
+    await flushPromises()
+    const test = calls.find((c) => c.path === '/group/Proxy/delay')!
+    expect(test.search.get('url')).toBe('https://www.gstatic.com/generate_204')
+    expect(proxyGroup.text()).toContain('95 ms')
+    expect(proxyGroup.text()).toContain('120 ms')
+  })
+})
+
+describe('ConnectionsView', () => {
+  const connection = (download: number) => ({
+    id: 'c1',
+    metadata: {
+      network: 'tcp',
+      type: 'HTTP',
+      sourceIP: '192.168.1.5',
+      destinationIP: '1.2.3.4',
+      sourcePort: '50000',
+      destinationPort: '443',
+      host: 'example.com',
+      process: 'curl',
+    },
+    upload: 100,
+    download,
+    start: new Date(0).toISOString(),
+    chains: ['JP', 'Proxy'],
+    rule: 'DOMAIN-SUFFIX',
+    rulePayload: 'example.com',
+  })
+
+  it('renders live connections with per-second speed', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    const wrapper = mount(ConnectionsView)
+    await flushPromises()
+    const socket = FakeSocket.last('/connections')
+    expect(new URL(socket.url).searchParams.get('interval')).toBe('1000')
+
+    socket.emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(1024)] })
+    now.mockReturnValue(2000)
+    socket.emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(1024 + 2048)] })
+    await flushPromises()
+
+    const row = wrapper.find('tbody tr')
+    expect(row.text()).toContain('example.com:443')
+    expect(row.text()).toContain('Proxy → JP')
+    expect(row.text()).toContain('DOMAIN-SUFFIX(example.com)')
+    expect(row.text()).toContain('2.0 KB/s')
+  })
+
+  it('closes one connection with DELETE /connections/{id}', async () => {
+    const calls = mockFetch(() => undefined)
+    const wrapper = mount(ConnectionsView)
+    await flushPromises()
+    FakeSocket.last('/connections').emit({ downloadTotal: 0, uploadTotal: 0, connections: [connection(10)] })
+    await flushPromises()
+    await wrapper.find('tbody button').trigger('click')
+    await flushPromises()
+    expect(calls[0]).toMatchObject({ method: 'DELETE', path: '/connections/c1' })
+  })
+})
