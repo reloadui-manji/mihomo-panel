@@ -119,8 +119,41 @@ h2 {
   font-weight: 600;
 }
 
+.backends {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.backends-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.manage {
+  color: var(--text-2);
+  text-decoration: none;
+}
+
+.manage:hover,
+.manage.active {
+  color: var(--accent);
+}
+
 .backend {
   display: flex;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  background: var(--surface);
+  cursor: pointer;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
@@ -132,9 +165,13 @@ h2 {
   min-width: 0;
 }
 
-.backend.active,
 .backend:hover {
   border-color: var(--accent);
+}
+
+.backend.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .backend-text {
@@ -166,6 +203,10 @@ h2 {
 
 .dot.off {
   background: var(--text-3);
+}
+
+.dot.bad {
+  background: var(--bad);
 }
 
 .content {
@@ -235,9 +276,34 @@ h2 {
     padding: 6px 12px;
   }
 
-  .backend {
+  .backends {
     justify-self: end;
+    flex-direction: row;
+    align-items: center;
     max-width: 100%;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  .backends::-webkit-scrollbar {
+    display: none;
+  }
+
+  .backends-head {
+    order: 1;
+    flex: none;
+  }
+
+  .backends-head > span {
+    display: none;
+  }
+
+  .backend {
+    flex: none;
+    width: auto;
+    max-width: 180px;
     padding: 4px 8px;
   }
 

@@ -49,6 +49,8 @@ export function normalizeUrl(url: string): string {
 
 export const backends = computed(() => state.backends)
 
+export const activeIndex = computed(() => state.active)
+
 export const activeBackend = computed<Backend | null>(
   () => state.backends[state.active] ?? null,
 )
