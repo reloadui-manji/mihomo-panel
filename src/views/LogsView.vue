@@ -1,69 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import type { LogEntry, LogLevel } from '../api/mihomo'
-import { useStream } from '../composables/useStream'
+import { computed, ref, watch } from 'vue'
+import type { LogLevel } from '../api/mihomo'
+import { clearLogs, logLevel as level, logLines as lines, logsPaused as paused, logStatus as status, startLogs } from '../composables/logs'
 
-interface Line extends LogEntry {
-  id: number
-  time: string
-}
-
-const MAX_LINES = 1000
 /** Lines rendered at once; the rest stay in memory until asked for. */
 const PAGE = 100
-/** How often new lines are put on the page. */
-const FLUSH_MS = 500
-const LEVEL_KEY = 'mihomo-panel:log-level'
 
-const level = ref<LogLevel>((localStorage.getItem(LEVEL_KEY) as LogLevel | null) ?? 'info')
-watch(level, (value) => localStorage.setItem(LEVEL_KEY, value))
+startLogs()
 
-// Plain (non-deep) state: log lines never change after they arrive.
-const lines = shallowRef<Line[]>([])
-const paused = ref(false)
 const search = ref('')
 const limit = ref(PAGE)
-let nextId = 1
-
-// At debug level mihomo can send hundreds of lines a second. Collect them and
-// update the page at most a few times a second instead of once per line.
-let pending: Line[] = []
-let flushTimer: ReturnType<typeof setTimeout> | undefined
-
-function flush() {
-  flushTimer = undefined
-  if (!pending.length) return
-  const merged = pending.reverse().concat(lines.value)
-  pending = []
-  if (merged.length > MAX_LINES) merged.length = MAX_LINES
-  lines.value = merged
-}
-
-const query = computed(() => ({ level: level.value }))
-
-// One formatter for every line: toLocaleTimeString() builds a new one each call.
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
-
-const { status } = useStream<LogEntry>(
-  '/logs',
-  (entry) => {
-    if (paused.value) return
-    pending.push({ type: entry.type, payload: entry.payload, id: nextId++, time: timeFormat.format(Date.now()) })
-    // During a flood only the newest MAX_LINES can ever be shown; drop the
-    // rest now instead of holding them until the next flush.
-    if (pending.length > MAX_LINES * 2) {
-      pending = pending.slice(-MAX_LINES)
-    }
-    flushTimer ??= setTimeout(flush, FLUSH_MS)
-  },
-  query,
-)
-
-onBeforeUnmount(() => clearTimeout(flushTimer))
 
 function clear() {
-  pending = []
-  lines.value = []
+  clearLogs()
   limit.value = PAGE
 }
 
@@ -94,7 +43,13 @@ const levels: LogLevel[] = ['debug', 'info', 'warning', 'error']
     </div>
 
     <div class="card log-card">
-      <p v-if="!visible.length" class="empty">{{ status === 'open' ? '等待日志…' : '正在连接…' }}</p>
+      <p v-if="!visible.length" class="empty">
+        <template v-if="search.trim() && lines.length">没有匹配的日志</template>
+        <template v-else-if="status === 'open'">
+          已连接，还没有新的 {{ level }} 级别以上的日志。mihomo 只推送新产生的日志，不保留历史；面板打开期间会一直在后台收集。
+        </template>
+        <template v-else>正在连接…</template>
+      </p>
       <ol v-else class="log">
         <li v-for="line in visible" :key="line.id">
           <span class="muted time">{{ line.time }}</span>

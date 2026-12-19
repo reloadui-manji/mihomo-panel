@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { activeBackend, activeIndex, backends, selectBackend } from './api/backend'
 import { coreVersion as version, watchCoreVersion } from './composables/coreVersion'
+import { startLogs } from './composables/logs'
 import { toasts } from './composables/toast'
 
 const route = useRoute()
@@ -18,6 +19,8 @@ const links = [
 ]
 
 watchCoreVersion()
+// mihomo keeps no log history, so collect from the start.
+startLogs()
 
 function label(url: string): string {
   return url.replace(/^https?:\/\//, '')

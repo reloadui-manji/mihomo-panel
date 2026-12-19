@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent, h } from 'vue'
 import App from '../src/App.vue'
 import { activeBackend, saveBackend, selectBackend } from '../src/api/backend'
+import { stopLogs } from '../src/composables/logs'
 import { installFakeSocket, mockFetch } from './helpers'
 
 enableAutoUnmount(afterEach)
@@ -28,6 +29,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  stopLogs()
   vi.unstubAllGlobals()
 })
 

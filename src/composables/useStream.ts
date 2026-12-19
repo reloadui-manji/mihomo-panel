@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { activeBackend } from '../api/backend'
 import { openStream } from '../api/client'
 import type { StreamSocket } from '../api/native'
@@ -97,7 +97,8 @@ export function useStream<T>(
   }
   document.addEventListener('visibilitychange', onVisibilityChange)
 
-  onBeforeUnmount(() => {
+  // Runs when the component unmounts, or when a detached effect scope stops.
+  onScopeDispose(() => {
     disposed = true
     document.removeEventListener('visibilitychange', onVisibilityChange)
     close()

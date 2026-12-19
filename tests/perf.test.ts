@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveBackend } from '../src/api/backend'
+import { stopLogs } from '../src/composables/logs'
 import ConnectionsView from '../src/views/ConnectionsView.vue'
 import LogsView from '../src/views/LogsView.vue'
 import { FakeSocket, installFakeSocket, mockFetch } from './helpers'
@@ -29,6 +30,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  stopLogs()
   setHidden(false)
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -84,5 +86,20 @@ describe('performance', () => {
     expect(items).toHaveLength(100)
     expect(items[0].text()).toContain('line 4999')
     expect(wrapper.find('.more').text()).toContain('共 1000 条')
+  })
+
+  it('keeps collecting logs while the page is closed', async () => {
+    vi.useFakeTimers()
+    const first = mount(LogsView)
+    await flushPromises()
+    first.unmount()
+    const socket = FakeSocket.last('/logs')
+    expect(socket.closed).toBe(false)
+    socket.emit({ type: 'info', payload: 'while away' })
+    vi.advanceTimersByTime(600)
+    const again = mount(LogsView)
+    await flushPromises()
+    expect(FakeSocket.instances.filter((s) => new URL(s.url).pathname === '/logs')).toHaveLength(1)
+    expect(again.text()).toContain('while away')
   })
 })
