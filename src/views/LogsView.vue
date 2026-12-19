@@ -10,7 +10,9 @@ interface Line extends LogEntry {
 
 const MAX_LINES = 1000
 /** Lines rendered at once; the rest stay in memory until asked for. */
-const PAGE = 200
+const PAGE = 100
+/** How often new lines are put on the page. */
+const FLUSH_MS = 500
 const LEVEL_KEY = 'mihomo-panel:log-level'
 
 const level = ref<LogLevel>((localStorage.getItem(LEVEL_KEY) as LogLevel | null) ?? 'info')
@@ -39,12 +41,20 @@ function flush() {
 
 const query = computed(() => ({ level: level.value }))
 
+// One formatter for every line: toLocaleTimeString() builds a new one each call.
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+
 const { status } = useStream<LogEntry>(
   '/logs',
   (entry) => {
     if (paused.value) return
-    pending.push({ ...entry, id: nextId++, time: new Date().toLocaleTimeString() })
-    flushTimer ??= setTimeout(flush, 250)
+    pending.push({ type: entry.type, payload: entry.payload, id: nextId++, time: timeFormat.format(Date.now()) })
+    // During a flood only the newest MAX_LINES can ever be shown; drop the
+    // rest now instead of holding them until the next flush.
+    if (pending.length > MAX_LINES * 2) {
+      pending = pending.slice(-MAX_LINES)
+    }
+    flushTimer ??= setTimeout(flush, FLUSH_MS)
   },
   query,
 )
@@ -117,6 +127,9 @@ const levels: LogLevel[] = ['debug', 'info', 'warning', 'error']
   display: flex;
   gap: 10px;
   padding: 3px 16px;
+  /* Skip layout and paint for rows outside the window. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 20px;
 }
 
 .log li:hover {
