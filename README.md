@@ -57,7 +57,7 @@ external-ui-url: https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.zip 
 注意：从 HTTPS 页面连接 HTTP 的控制器会被浏览器当作混合内容拦截，这种情况请在本地打开面板，或给控制器配上 HTTPS。
 
 **链接预填后端**：访问时带上 `?hostname=127.0.0.1&port=9090&secret=xxx`，面板会自动保存并使用这个后端
-（与 yacd、metacubexd 的约定一致）。
+（与 yacd、metacubexd 的约定一致）。读取后会从地址栏清除预填参数。初次访问的请求仍可能被服务器记录，建议在「添加 / 管理」页输入密钥。
 
 ## 安卓应用
 
@@ -90,13 +90,18 @@ external-ui-url: https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.zip 
 keytool -genkeypair -v -keystore release.jks -alias mihomo-panel -keyalg RSA -keysize 4096 -validity 36500
 ```
 
-本地构建需要 Node 24、JDK 21 和 Android SDK：`npm run build && npx cap sync android && cd android && ./gradlew assembleDebug`。
+本地构建需要 Node 24、JDK 21 和 Android SDK。在仓库根目录运行以下命令即可测试并生成调试版 APK。
+
+```bash
+npm run build && npx cap sync android
+cd android && ./gradlew :app:testDebugUnitTest assembleDebug
+```
 
 ## 自动发布
 
 仓库里有三个 GitHub Actions 流程：
 
-- **CI**（`.github/workflows/ci.yml`）：推送到 main 或提交 PR 时运行测试和构建。
+- **CI**（`.github/workflows/ci.yml`）：推送到 main 或提交 PR 时运行前端测试、构建和 Android 单元测试。
 - **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 main 时构建并发布到 Pages，同时发布 `mihomo-panel.zip` 给 `external-ui-url` 使用。
   第一次使用前，到仓库 Settings > Pages，把 Source 设为 “GitHub Actions”。
   免费账号的 Pages 需要公开仓库，仓库是私有时这个流程会自动跳过。

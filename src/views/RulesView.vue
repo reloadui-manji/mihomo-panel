@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { activeBackend } from '../api/backend'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, type Rule, type RuleProvider } from '../api/mihomo'
-import { attempt, toast } from '../composables/toast'
+import { toast } from '../composables/toast'
+import { useBackendTask } from '../composables/useBackendTask'
 
-const rules = ref<Rule[]>([])
+const task = useBackendTask()
+const rules = shallowRef<Rule[]>([])
 const providers = ref<RuleProvider[]>([])
+const remote = computed(() => providers.value.filter((p) => p.vehicleType === 'HTTP'))
 const search = ref('')
 const loading = ref(false)
-const updating = reactive(new Set<string>())
+const updating = ref<string | null>(null)
+const busy = computed(() => loading.value || updating.value !== null)
 /** Rendering tens of thousands of rows at once is slow, so show them in pages. */
 const PAGE = 500
 const limit = ref(PAGE)
@@ -20,39 +23,57 @@ async function load() {
     rules.value = r.rules
     providers.value = Object.values(p.providers).sort((a, b) => a.name.localeCompare(b.name))
   } catch (error) {
-    toast(error instanceof Error ? error.message : String(error), 'error')
+    if (task.current()) toast(error instanceof Error ? error.message : String(error), 'error')
   } finally {
     loading.value = false
   }
 }
 
 onMounted(load)
-watch(() => activeBackend.value?.url, load)
 
 watch(search, () => (limit.value = PAGE))
 
 const matches = computed(() => {
   const q = search.value.trim().toLowerCase()
-  const indexed = rules.value.map((rule, index) => ({ rule, index }))
-  if (!q) return indexed
-  return indexed.filter(({ rule }) =>
-    [rule.type, rule.payload, rule.proxy].some((s) => s.toLowerCase().includes(q)),
-  )
+  if (!q) return null
+  const indices: number[] = []
+  const list = rules.value
+  for (let index = 0; index < list.length; index++) {
+    const rule = list[index]
+    if (
+      rule.type.toLowerCase().includes(q) ||
+      rule.payload.toLowerCase().includes(q) ||
+      rule.proxy.toLowerCase().includes(q)
+    ) indices.push(index)
+  }
+  return indices
 })
 
-const visible = computed(() => matches.value.slice(0, limit.value))
+const count = computed(() => matches.value?.length ?? rules.value.length)
+const visible = computed(() => {
+  const list = rules.value
+  if (!matches.value) return list.slice(0, limit.value).map((rule, index) => ({ index, rule }))
+  return matches.value.slice(0, limit.value).map((index) => ({ index, rule: list[index] }))
+})
 
-async function update(name: string) {
-  updating.add(name)
-  const ok = await attempt(() => api.updateRuleProvider(name), `${name} 已更新`)
-  updating.delete(name)
-  if (ok) await load()
-}
-
-async function updateAll() {
-  for (const p of providers.value) {
-    if (p.vehicleType === 'HTTP') await update(p.name)
+async function update(list: RuleProvider[]) {
+  if (busy.value) return
+  const failed: string[] = []
+  for (const { name } of list) {
+    if (!task.current()) return
+    updating.value = name
+    try {
+      await api.updateRuleProvider(name)
+    } catch (error) {
+      failed.push(`${name}（${error instanceof Error ? error.message : String(error)}）`)
+    }
   }
+  if (!task.current()) return
+  updating.value = null
+  const updated = list.length - failed.length
+  if (failed.length) toast(`已更新 ${updated} 个规则集，失败：${failed.join('、')}`, 'error')
+  else toast(list.length === 1 ? `${list[0].name} 已更新` : `已更新 ${updated} 个规则集`)
+  if (updated) await load()
 }
 </script>
 
@@ -62,14 +83,14 @@ async function updateAll() {
       <h1>规则 <span class="muted count">{{ rules.length }}</span></h1>
       <div class="toolbar">
         <input v-model="search" placeholder="搜索类型、内容、策略" class="search" />
-        <button :disabled="loading" @click="load">{{ loading ? '刷新中…' : '刷新' }}</button>
+        <button :disabled="busy" @click="load">{{ loading ? '刷新中…' : '刷新' }}</button>
       </div>
     </div>
 
     <section v-if="providers.length" class="card">
       <div class="page-header section-header">
         <h2>规则集合（rule-providers）</h2>
-        <button class="small" @click="updateAll">更新全部远程规则集</button>
+        <button v-if="remote.length" class="small" :disabled="busy" @click="update(remote)">更新全部远程规则集</button>
       </div>
       <div class="table-wrap">
         <table>
@@ -91,8 +112,8 @@ async function updateAll() {
               <td>{{ p.ruleCount }}</td>
               <td class="muted">{{ p.updatedAt ? new Date(p.updatedAt).toLocaleString() : '' }}</td>
               <td>
-                <button class="small" :disabled="updating.has(p.name)" @click="update(p.name)">
-                  {{ updating.has(p.name) ? '更新中…' : '更新' }}
+                <button class="small" :disabled="busy" @click="update([p])">
+                  {{ updating === p.name ? '更新中…' : '更新' }}
                 </button>
               </td>
             </tr>
@@ -125,8 +146,8 @@ async function updateAll() {
             </tr>
           </tbody>
         </table>
-        <div v-if="matches.length > visible.length" class="more">
-          <button @click="limit += PAGE">再显示 {{ Math.min(PAGE, matches.length - visible.length) }} 条（共 {{ matches.length }} 条）</button>
+        <div v-if="count > visible.length" class="more">
+          <button @click="limit += PAGE">再显示 {{ Math.min(PAGE, count - visible.length) }} 条（共 {{ count }} 条）</button>
         </div>
       </div>
     </section>

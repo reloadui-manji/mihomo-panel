@@ -30,13 +30,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: npm run build
       # Also publish the build as a zip, so mihomo's external-ui-url can
       # always fetch the newest panel from Pages.
       - name: Package dist for external-ui-url
-        run: |
-          (cd dist && zip -qr ../mihomo-panel.zip .)
-          mv mihomo-panel.zip dist/
+        run: cd dist && zip -qr ../mihomo-panel.zip .
       # Android app, published next to the panel as mihomo-panel.apk. Signed
       # with the ANDROID_KEYSTORE_* secrets when they are set (so updates
       # install over the old app); otherwise a debug build. A failure here
@@ -60,13 +59,14 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-            ./gradlew --no-daemon assembleRelease
+            ./gradlew --no-daemon :app:testDebugUnitTest assembleRelease
             cp app/build/outputs/apk/release/app-release.apk ../dist/mihomo-panel.apk
           else
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret; publishing a debug build. Each build is signed with a new key, so updating needs uninstalling first."
-            ./gradlew --no-daemon assembleDebug
+            ./gradlew --no-daemon :app:testDebugUnitTest assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../dist/mihomo-panel.apk
           fi
+      - run: mv mihomo-panel.zip dist/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

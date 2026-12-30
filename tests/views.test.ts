@@ -1,9 +1,14 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveBackend } from '../src/api/backend'
+import { api } from '../src/api/mihomo'
+import { toasts } from '../src/composables/toast'
 import ConnectionsView from '../src/views/ConnectionsView.vue'
 import ProxiesView from '../src/views/ProxiesView.vue'
+import RulesView from '../src/views/RulesView.vue'
 import { FakeSocket, installFakeSocket, mockFetch } from './helpers'
+
+enableAutoUnmount(afterEach)
 
 const proxies = {
   GLOBAL: { name: 'GLOBAL', type: 'Selector', now: 'Proxy', all: ['Auto', 'Proxy', 'DIRECT'], history: [] },
@@ -15,6 +20,7 @@ const proxies = {
 }
 
 beforeEach(() => {
+  toasts.splice(0)
   saveBackend({ url: 'http://127.0.0.1:9090', secret: '' })
   installFakeSocket()
 })
@@ -25,9 +31,9 @@ afterEach(() => {
 })
 
 describe('ProxiesView', () => {
-  function controller() {
+  function controller(data = proxies) {
     return mockFetch((call) => {
-      if (call.path === '/proxies') return { body: { proxies: structuredClone(proxies) } }
+      if (call.path === '/proxies') return { body: { proxies: structuredClone(data) } }
       if (call.path === '/configs') return { body: { mode: 'rule', 'log-level': 'info' } }
       if (call.path === '/providers/proxies') return { body: { providers: {} } }
       if (call.path === '/proxies/JP/delay') return { body: { delay: 120 } }
@@ -53,9 +59,12 @@ describe('ProxiesView', () => {
     const wrapper = mount(ProxiesView)
     await flushPromises()
     const proxyGroup = wrapper.findAll('.group')[1]
-    await proxyGroup.find('.group-header').trigger('click')
+    expect(proxyGroup.get('.group-toggle').attributes('aria-expanded')).toBe('false')
+    await proxyGroup.find('.group-toggle').trigger('click')
+    expect(proxyGroup.get('.group-toggle').attributes('aria-expanded')).toBe('true')
+    expect(proxyGroup.find('button button, button [role="button"]').exists()).toBe(false)
     const hk = proxyGroup.findAll('.node').find((n) => n.find('.node-name').text() === 'HK')!
-    await hk.trigger('click')
+    await hk.find('.node-name').trigger('click')
     await flushPromises()
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe('/proxies/Proxy')
@@ -82,8 +91,8 @@ describe('ProxiesView', () => {
     const wrapper = mount(ProxiesView)
     await flushPromises()
     const autoNodes = wrapper.findAll('.group')[0].findAll('.node')
-    expect(autoNodes.every((n) => n.attributes('aria-disabled') === 'true')).toBe(true)
-    await autoNodes[0].trigger('click')
+    expect(autoNodes.every((n) => n.find('button.node-name').element.hasAttribute('disabled'))).toBe(true)
+    await autoNodes[0].find('.node-name').trigger('click')
     await flushPromises()
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
@@ -93,8 +102,8 @@ describe('ProxiesView', () => {
     const wrapper = mount(ProxiesView)
     await flushPromises()
     const proxyGroup = wrapper.findAll('.group')[1]
-    await proxyGroup.find('.group-header').trigger('click')
-    await proxyGroup.find('.group-header button').trigger('click')
+    await proxyGroup.find('.group-toggle').trigger('click')
+    await proxyGroup.find('.now button').trigger('click')
     await flushPromises()
     const tested = calls.filter((c) => c.path.endsWith('/delay')).map((c) => c.path).sort()
     expect(tested).toEqual(['/proxies/Auto/delay', '/proxies/HK/delay', '/proxies/JP/delay'])
@@ -104,6 +113,41 @@ describe('ProxiesView', () => {
     // A node that times out says so instead of going back to 测速.
     const auto = proxyGroup.findAll('.node').find((n) => n.find('.node-name').text() === 'Auto')!
     expect(auto.find('.node-delay').text()).toBe('超时')
+  })
+
+  it('stops the group after losing the controller', async () => {
+    const data = structuredClone(proxies)
+    data.Auto.all = Array.from({ length: 20 }, (_, i) => String(i))
+    const calls = controller(data)
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const fetch = vi.fn().mockRejectedValue(new Error('offline'))
+    vi.stubGlobal('fetch', fetch)
+    await wrapper.get('.now button').trigger('click')
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(8)
+    expect(calls.filter((c) => c.path === '/proxies')).toHaveLength(1)
+    expect(toasts.map((t) => t.text)).toEqual(['无法连接到 http://127.0.0.1:9090'])
+  })
+
+  it('aborts in-flight tests and never sends remaining nodes to another backend', async () => {
+    const data = structuredClone(proxies)
+    data.Auto.all = Array.from({ length: 20 }, (_, i) => String(i))
+    controller(data)
+    const wrapper = mount(ProxiesView)
+    await flushPromises()
+    const signals: AbortSignal[] = []
+    vi.stubGlobal('fetch', (_url: string, { signal }: { signal: AbortSignal }) => {
+      signals.push(signal)
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    })
+    await wrapper.get('.now button').trigger('click')
+    saveBackend({ url: 'http://other', secret: '' })
+    wrapper.unmount()
+    await flushPromises()
+    expect(signals).toHaveLength(8)
+    expect(signals.every((s) => s.aborted)).toBe(true)
+    expect(toasts).toHaveLength(0)
   })
 
   it('tests subscription nodes through their provider and explains failures', async () => {
@@ -118,6 +162,7 @@ describe('ProxiesView', () => {
         return {
           body: {
             providers: {
+              broken: { name: 'broken', type: 'Proxy', vehicleType: 'HTTP', proxies: null },
               sub: { name: 'sub', type: 'Proxy', vehicleType: 'HTTP', proxies: [withSub.SG, withSub.US] },
               default: { name: 'default', type: 'Proxy', vehicleType: 'Compatible', proxies: [withSub.JP] },
             },
@@ -132,9 +177,10 @@ describe('ProxiesView', () => {
     const wrapper = mount(ProxiesView)
     await flushPromises()
     const proxyGroup = wrapper.findAll('.group')[1]
-    await proxyGroup.find('.group-header').trigger('click')
-    await proxyGroup.find('.group-header button').trigger('click')
+    await proxyGroup.find('.group-toggle').trigger('click')
+    await proxyGroup.find('.now button').trigger('click')
     await flushPromises()
+    expect(wrapper.get('tbody tr td:nth-child(3)').text()).toBe('0')
     expect(calls.some((c) => c.path === '/proxies/SG/delay')).toBe(false)
     const node = (n: string) => proxyGroup.findAll('.node').find((x) => x.find('.node-name').text() === n)!
     expect(node('SG').find('.node-delay').text()).toBe('88 ms')
@@ -175,6 +221,38 @@ describe('ConnectionsView', () => {
     chains: ['JP', 'Proxy'],
     rule: 'DOMAIN-SUFFIX',
     rulePayload: 'example.com',
+  })
+
+  it('orders fractional and whole seconds chronologically', async () => {
+    const wrapper = mount(ConnectionsView)
+    const earlier = { ...connection(0), start: '2026-12-28T10:00:00+08:00' }
+    const later = { ...connection(0), id: 'c2', start: '2026-12-28T10:00:00.5+08:00',
+      metadata: { ...earlier.metadata, host: 'new.example' } }
+    FakeSocket.last('/connections').emit({ connections: [earlier, later] })
+    await flushPromises()
+    expect(wrapper.get('tbody tr .host').text()).toBe('new.example:443')
+  })
+
+  it('limits device disconnects and counts failures without skipping later connections', async () => {
+    vi.stubGlobal('confirm', () => true)
+    let pending = 0
+    let maximum = 0
+    const close = vi.spyOn(api, 'closeConnection').mockImplementation(async (id) => {
+      maximum = Math.max(maximum, ++pending)
+      await Promise.resolve()
+      pending--
+      if (id === '5') throw new Error('failed')
+    })
+    const wrapper = mount(ConnectionsView)
+    const connections = Array.from({ length: 17 }, (_, i) => ({ ...connection(0), id: String(i) }))
+    FakeSocket.last('/connections').emit({ connections })
+    await flushPromises()
+    await wrapper.get('.source-select').setValue('192.168.1.5')
+    await wrapper.get('.toolbar .danger').trigger('click')
+    await flushPromises()
+    expect(close).toHaveBeenCalledTimes(17)
+    expect(maximum).toBe(8)
+    expect(toasts[0].text).toContain('1 个断开失败')
   })
 
   it('renders live connections with per-second speed', async () => {
@@ -257,5 +335,45 @@ describe('ConnectionsView', () => {
     await flushPromises()
     await wrapper.find('tbody button.link').trigger('click')
     expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+  })
+})
+
+describe('RulesView', () => {
+  const local = { name: 'local', vehicleType: 'File' }
+
+  it('pages rules, searches without losing the original index and hides update-all for local sources', async () => {
+    const rules = Array.from({ length: 502 }, (_, i) => ({ type: 'DOMAIN', payload: 'host' + i, proxy: 'Proxy' }))
+    mockFetch(({ path }) => ({ body: path === '/rules' ? { rules } : { providers: { local } } }))
+    const wrapper = mount(RulesView)
+    await flushPromises()
+    expect(wrapper.find('.section-header button').exists()).toBe(false)
+    expect(wrapper.findAll('.stack-table tbody tr')).toHaveLength(500)
+    await wrapper.get('.more button').trigger('click')
+    expect(wrapper.findAll('.stack-table tbody tr')).toHaveLength(502)
+    await wrapper.get('.search').setValue('HOST501')
+    expect(wrapper.findAll('.stack-table tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.stack-table tbody td').text()).toBe('502')
+    await wrapper.get('.search').setValue('')
+    expect(wrapper.findAll('.stack-table tbody tr')).toHaveLength(500)
+  })
+
+  it('updates only remote sets once, reports partial failure and reloads once', async () => {
+    const providers = { local, a: { name: 'a', vehicleType: 'HTTP' }, b: { name: 'b', vehicleType: 'HTTP' } }
+    const calls = mockFetch(({ method, path }) => {
+      if (method === 'PUT') return { status: path.endsWith('/a') ? 500 : 204 }
+      return { body: path === '/rules' ? { rules: [] } : { providers } }
+    })
+    const wrapper = mount(RulesView)
+    await flushPromises()
+    const update = wrapper.get('.section-header button')
+    await update.trigger('click')
+    expect(update.element.hasAttribute('disabled')).toBe(true)
+    await update.trigger('click')
+    await flushPromises()
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => c.path)).toEqual(['/providers/rules/a', '/providers/rules/b'])
+    expect(calls.filter((c) => c.path === '/rules')).toHaveLength(2)
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0].text).toContain('已更新 1 个规则集，失败：a')
+    expect(update.element.hasAttribute('disabled')).toBe(false)
   })
 })

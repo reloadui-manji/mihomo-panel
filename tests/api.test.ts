@@ -8,6 +8,7 @@ import {
   normalizeUrl,
   removeBackend,
   saveBackend,
+  selectBackend,
 } from '../src/api/backend'
 import { ApiError, request, streamUrl } from '../src/api/client'
 import { mockFetch } from './helpers'
@@ -19,16 +20,46 @@ describe('backend helpers', () => {
   })
 
   it('reads hostname/port/secret from the page URL', () => {
-    window.history.replaceState(null, '', '/?hostname=10.0.0.2&port=9090&secret=abc')
+    window.history.replaceState({ page: 1 }, '', '/ui/?hostname=10.0.0.2&port=9090&secret=abc&https=0&lang=zh#/logs')
     expect(backendFromLocation()).toEqual({ url: 'http://10.0.0.2:9090', secret: 'abc' })
-    window.history.replaceState(null, '', '/')
+    expect(window.location.href).toMatch(/\/ui\/\?lang=zh#\/logs$/)
+    expect(window.history.state).toEqual({ page: 1 })
     expect(backendFromLocation()).toBeNull()
+    window.history.replaceState(null, '', '/')
   })
 })
 
 describe('backend export and import', () => {
   beforeEach(() => {
     while (backends.value.length) removeBackend(0)
+  })
+
+  it('keeps the selected backend when removing the one before it', () => {
+    for (const url of ['a', 'b', 'c']) saveBackend({ url, secret: '' })
+    selectBackend(1)
+    const selected = activeBackend.value
+    removeBackend(0)
+    expect(activeBackend.value).toBe(selected)
+    removeBackend(0)
+    expect(activeBackend.value?.url).toBe('http://c')
+    removeBackend(0)
+    expect(activeBackend.value).toBeNull()
+  })
+
+  it('keeps the confirmed fingerprint when opening a link to the same controller', () => {
+    saveBackend({ url: 'https://box.lan', secret: 'old', fingerprint: 'AA:BB' })
+    window.history.replaceState(null, '', '/?hostname=box.lan&https=true&secret=new')
+    expect(backendFromLocation()).toEqual({ url: 'https://box.lan', secret: 'new', fingerprint: 'AA:BB' })
+    window.history.replaceState(null, '', '/?hostname=box.lan&port=99999&secret=invalid')
+    expect(backendFromLocation()).toBeNull()
+    expect(window.location.search).toBe('')
+  })
+
+  it('skips invalid controllers without discarding valid imports', () => {
+    const urls = ['bad host', 'ftp://example.org', 'http://', 'box:99999', 'user:pass@example.org', 'box:9090/ui']
+    expect(importBackends(JSON.stringify(urls.map((url) => ({ url }))))).toBe(1)
+    expect(activeBackend.value?.url).toBe('http://box:9090/ui')
+    expect(() => normalizeUrl(' ')).toThrow('控制器地址无效')
   })
 
   it('round-trips backends and keeps the active one', () => {

@@ -14,7 +14,7 @@ export interface LogLine extends LogEntry {
   time: string
 }
 
-export const MAX_LINES = 1000
+const MAX_LINES = 1000
 /** How often new lines are handed to the page. */
 const FLUSH_MS = 500
 const LEVEL_KEY = 'mihomo-panel:log-level'

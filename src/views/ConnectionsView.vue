@@ -2,17 +2,21 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { api, type Connection, type ConnectionsSnapshot } from '../api/mihomo'
 import { useStream } from '../composables/useStream'
-import { attempt } from '../composables/toast'
+import { attempt, toast } from '../composables/toast'
+import { useBackendTask } from '../composables/useBackendTask'
 import { formatBytes, formatDuration, formatSpeed } from '../format'
 
 interface Row extends Connection {
+  startMs: number
   upSpeed: number
   downSpeed: number
 }
 
 type SortKey = 'start' | 'downSpeed' | 'upSpeed' | 'total'
 
+const task = useBackendTask()
 const rows = shallowRef<Row[]>([])
+const closing = ref(false)
 const paused = ref(false)
 const search = ref('')
 const sortKey = ref<SortKey>('start')
@@ -23,7 +27,7 @@ const PAGE = 200
 const limit = ref(PAGE)
 const now = ref(Date.now())
 
-let previous = new Map<string, Connection>()
+let previous = new Map<string, Row>()
 let previousAt = 0
 
 const { status } = useStream<ConnectionsSnapshot>(
@@ -31,16 +35,18 @@ const { status } = useStream<ConnectionsSnapshot>(
   (snap) => {
     const at = Date.now()
     const seconds = previousAt ? Math.max(0.5, (at - previousAt) / 1000) : 1
-    const next = new Map<string, Connection>()
+    const next = new Map<string, Row>()
     const list: Row[] = []
     for (const c of snap.connections ?? []) {
       const before = previous.get(c.id)
-      list.push({
+      const row = {
         ...c,
+        startMs: before?.start === c.start ? before.startMs : Date.parse(c.start),
         upSpeed: before ? Math.max(0, (c.upload - before.upload) / seconds) : 0,
         downSpeed: before ? Math.max(0, (c.download - before.download) / seconds) : 0,
-      })
-      next.set(c.id, c)
+      }
+      list.push(row)
+      next.set(c.id, row)
     }
     previous = next
     previousAt = at
@@ -119,7 +125,7 @@ const visible = computed(() => {
       sorted.sort((a, b) => b.download + b.upload - (a.download + a.upload))
       break
     default:
-      sorted.sort((a, b) => b.start.localeCompare(a.start))
+      sorted.sort((a, b) => b.startMs - a.startMs)
   }
   return sorted
 })
@@ -131,14 +137,28 @@ async function closeOne(id: string) {
 }
 
 async function closeAll() {
-  if (source.value) {
+  if (closing.value) return
+  const ip = source.value
+  if (ip) {
     const ids = fromSource.value.map((c) => c.id)
-    if (!confirm(`断开 ${source.value} 的 ${ids.length} 个连接？`)) return
-    await attempt(() => Promise.all(ids.map((id) => api.closeConnection(id))), `已断开 ${source.value} 的连接`)
+    if (!confirm(`断开 ${ip} 的 ${ids.length} 个连接？`)) return
+    closing.value = true
+    let failed = 0
+    const batch = 8
+    for (let i = 0; i < ids.length && task.current(); i += batch) {
+      const results = await Promise.allSettled(ids.slice(i, i + batch).map((id) => api.closeConnection(id)))
+      failed += results.filter((r) => r.status === 'rejected').length
+    }
+    closing.value = false
+    if (!task.current()) return
+    if (failed) toast(`${ip} 的 ${ids.length} 个连接中有 ${failed} 个断开失败`, 'error')
+    else toast(`已断开 ${ip} 的连接`)
     return
   }
   if (!confirm(`断开全部 ${rows.value.length} 个连接？`)) return
+  closing.value = true
   await attempt(() => api.closeAllConnections(), '已断开全部连接')
+  closing.value = false
 }
 </script>
 
@@ -170,14 +190,15 @@ async function closeAll() {
           <option value="total">总流量</option>
         </select>
         <button @click="paused = !paused">{{ paused ? '继续' : '暂停' }}</button>
-        <button class="danger" :disabled="!fromSource.length" @click="closeAll">
+        <button class="danger" :disabled="closing || !fromSource.length" @click="closeAll">
           {{ source ? '断开该设备' : '全部断开' }}
         </button>
       </div>
     </div>
 
     <div class="card table-card">
-      <p v-if="status !== 'open' && !rows.length" class="empty">正在连接…</p>
+      <p v-if="status === 'certificate'" class="empty">请到「添加 / 管理」核对证书指纹</p>
+      <p v-else-if="status !== 'open' && !rows.length" class="empty">正在连接…</p>
       <p v-else-if="!visible.length" class="empty">没有连接</p>
       <div v-else class="table-wrap">
         <table class="stack-table conn-table">
@@ -206,7 +227,7 @@ async function closeAll() {
               <td data-label="↑ 速度">{{ formatSpeed(c.upSpeed) }}</td>
               <td class="col-wide" data-label="↓ 流量">{{ formatBytes(c.download) }}</td>
               <td class="col-wide" data-label="↑ 流量">{{ formatBytes(c.upload) }}</td>
-              <td class="col-wide muted" data-label="时长">{{ formatDuration(c.start, now) }}</td>
+              <td class="col-wide muted" data-label="时长">{{ formatDuration(c.startMs, now) }}</td>
               <td data-label="来源" :title="c.metadata.process ? `${c.metadata.sourceIP} ${c.metadata.process}` : c.metadata.sourceIP">
                 <button class="link" title="只看这台设备" @click="source = c.metadata.sourceIP">
                   {{ c.metadata.sourceIP }}
@@ -229,8 +250,10 @@ async function closeAll() {
 .count {
   font-size: 14px;
   font-weight: 400;
+  display: inline-block;
+  min-width: 6ch;
+  font-variant-numeric: tabular-nums;
 }
-
 
 .table-card {
   padding: 0;
@@ -293,12 +316,6 @@ async function closeAll() {
 
 .w-action {
   width: 48px;
-}
-
-.count {
-  display: inline-block;
-  min-width: 6ch;
-  font-variant-numeric: tabular-nums;
 }
 
 .source-select {

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { activeBackend } from '../api/backend'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { api, type Mode, type Proxy, type ProxyProvider } from '../api/mihomo'
 import ProxyGroupCard from '../components/ProxyGroupCard.vue'
 import { settings } from '../composables/settings'
+import { useBackendTask } from '../composables/useBackendTask'
 import { attempt, toast } from '../composables/toast'
 import { ApiError } from '../api/client'
 import { DELAY_FAILED, DELAY_TIMEOUT, formatBytes, lastDelay } from '../format'
 
+const task = useBackendTask()
 const proxies = ref<Record<string, Proxy>>({})
 const providers = ref<ProxyProvider[]>([])
 /**
@@ -71,14 +72,13 @@ async function load() {
     for (const key of Object.keys(failures)) delete failures[key]
     if (openGroups.size === 0 && groups.value[0]) openGroups.add(groups.value[0].name)
   } catch (error) {
-    toast(error instanceof Error ? error.message : String(error), 'error')
+    if (task.current()) toast(error instanceof Error ? error.message : String(error), 'error')
   } finally {
     loading.value = false
   }
 }
 
 onMounted(load)
-watch(() => activeBackend.value?.url, load)
 
 function toggle(name: string) {
   if (openGroups.has(name)) openGroups.delete(name)
@@ -107,7 +107,7 @@ async function testGroup(group: Proxy) {
   let reached = 0
   let unreachable = ''
   const worker = async () => {
-    while (next < names.length) {
+    while (next < names.length && !unreachable && task.current()) {
       const result = await testNode(names[next++])
       if (result === true) reached++
       else if (result) unreachable = result
@@ -115,8 +115,9 @@ async function testGroup(group: Proxy) {
   }
   try {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, names.length) }, worker))
-    if (unreachable) toast(unreachable, 'error')
-    else if (names.length && !reached) {
+    if (!task.current()) return
+    if (unreachable) return toast(unreachable, 'error')
+    if (names.length && !reached) {
       const allTimedOut = names.every((n) => measured[n] === DELAY_TIMEOUT)
       toast(
         allTimedOut
@@ -152,8 +153,8 @@ async function testNode(name: string): Promise<boolean | string> {
   const provider = providerOf.value.get(name)
   try {
     const { delay } = provider
-      ? await api.providerProxyDelay(provider, name, settings.testUrl, settings.testTimeout)
-      : await api.proxyDelay(name, settings.testUrl, settings.testTimeout)
+      ? await api.providerProxyDelay(provider, name, settings.testUrl, settings.testTimeout, task)
+      : await api.proxyDelay(name, settings.testUrl, settings.testTimeout, task)
     if (delay > 0) {
       measured[name] = delay
       return true
@@ -200,7 +201,7 @@ async function providerAction(provider: ProxyProvider, kind: 'update' | 'check')
     kind === 'update' ? `${provider.name} 已更新` : `${provider.name} 健康检查完成`,
   )
   busyProviders.delete(provider.name)
-  if (ok) await load()
+  if (ok && task.current()) await load()
 }
 
 function usage(p: ProxyProvider): string {
@@ -266,7 +267,7 @@ function usage(p: ProxyProvider): string {
             <tr v-for="p in providers" :key="p.name">
               <td>{{ p.name }}</td>
               <td><span class="badge">{{ p.vehicleType }}</span></td>
-              <td>{{ p.proxies.length }}</td>
+              <td>{{ p.proxies?.length ?? 0 }}</td>
               <td class="muted">{{ usage(p) }}</td>
               <td class="muted">{{ p.updatedAt ? new Date(p.updatedAt).toLocaleString() : '' }}</td>
               <td class="actions">

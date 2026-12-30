@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveBackend } from '../src/api/backend'
 import { coreVersion } from '../src/composables/coreVersion'
+import { resetSettings, settings } from '../src/composables/settings'
 import { toasts } from '../src/composables/toast'
 import ConfigView from '../src/views/ConfigView.vue'
 import { mockFetch } from './helpers'
@@ -14,6 +15,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetSettings()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -23,6 +25,24 @@ function button(wrapper: ReturnType<typeof mount>) {
 }
 
 describe('core upgrade', () => {
+  it('stops polling after leaving the page and never reports the next backend as upgraded', async () => {
+    vi.useFakeTimers()
+    const calls = mockFetch(({ path }) => {
+      if (path === '/configs') return { body: { mode: 'rule' } }
+      if (path === '/version') return { body: { version: 'another core' } }
+    })
+    const wrapper = mount(ConfigView)
+    await flushPromises()
+    await button(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('核心正在重启')
+    wrapper.unmount()
+    saveBackend({ url: 'http://other', secret: '' })
+    await vi.advanceTimersByTimeAsync(95_000)
+    expect(calls.map((c) => c.path)).toEqual(['/configs', '/upgrade'])
+    expect(coreVersion.value).toBe('v1.19.0')
+  })
+
   it('upgrades on the chosen channel, waits for the restart and shows the new version', async () => {
     vi.useFakeTimers()
     let upgraded = false
@@ -74,5 +94,59 @@ describe('core upgrade', () => {
     await button(wrapper).trigger('click')
     await flushPromises()
     expect(toasts.map((t) => t.text)).toEqual(['已经是最新版本 v1.19.0，不需要更新'])
+  })
+})
+
+describe('running config', () => {
+  const config = { mode: 'rule', 'log-level': 'info', 'mixed-port': 7890, tun: { enable: false } }
+
+  it('can retry the initial load and does not reload during a restart', async () => {
+    let failed = true
+    const calls = mockFetch(() => failed ? { status: 502 } : { body: config })
+    const wrapper = mount(ConfigView)
+    await flushPromises()
+    failed = false
+    await wrapper.get('.empty button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('代理模式')
+    await wrapper.get('.actions .danger').trigger('click')
+    await flushPromises()
+    expect(calls.map((c) => c.path)).toEqual(['/configs', '/configs', '/restart'])
+  })
+
+  it('validates ports before applying and never persists empty timeouts', async () => {
+    const calls = mockFetch(() => ({ body: config }))
+    const wrapper = mount(ConfigView)
+    await flushPromises()
+    const [port, timeout] = wrapper.findAll('input[type=number]')
+    const apply = wrapper.get('.inline button')
+    for (const value of ['', '-1', '1.5', '65536']) {
+      await port.setValue(value)
+      expect(apply.element.hasAttribute('disabled')).toBe(true)
+    }
+    await port.setValue('0')
+    await apply.trigger('click')
+    await flushPromises()
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([{ 'mixed-port': 0 }])
+    await timeout.setValue('2500')
+    expect(settings.testTimeout).toBe(2500)
+    await timeout.setValue('')
+    expect(settings.testTimeout).toBe(5000)
+    expect(JSON.parse(localStorage.getItem('mihomo-panel:settings')!).testTimeout).toBe(5000)
+  })
+
+  it('rolls rejected toggles and log levels back to the loaded values', async () => {
+    mockFetch(({ method }) => method === 'PATCH' ? { status: 403 } : { body: config })
+    const wrapper = mount(ConfigView)
+    await flushPromises()
+    for (const box of wrapper.findAll('section:first-of-type input[type=checkbox]')) {
+      await box.setValue(true)
+      await flushPromises()
+      expect((box.element as HTMLInputElement).checked).toBe(false)
+    }
+    const level = wrapper.get('select')
+    await level.setValue('debug')
+    await flushPromises()
+    expect(level.element.value).toBe('info')
   })
 })

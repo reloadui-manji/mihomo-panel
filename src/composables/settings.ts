@@ -17,10 +17,18 @@ const defaults: PanelSettings = {
   hideHiddenGroups: true,
 }
 
+export function normalizeTestTimeout(value: number): number {
+  return Number.isSafeInteger(value) && value >= 500 ? value : defaults.testTimeout
+}
+
 function load(): PanelSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return { ...defaults, ...(JSON.parse(raw) as Partial<PanelSettings>) }
+    if (raw) {
+      const saved = { ...defaults, ...(JSON.parse(raw) as Partial<PanelSettings>) }
+      saved.testTimeout = normalizeTestTimeout(saved.testTimeout)
+      return saved
+    }
   } catch {
     // Fall back to defaults.
   }

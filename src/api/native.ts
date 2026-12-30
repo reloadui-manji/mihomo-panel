@@ -9,14 +9,17 @@ interface SocketEvent {
   changed?: boolean
 }
 
+interface NativeRequest {
+  url: string
+  method: string
+  headers: Record<string, string>
+  body?: string
+  fingerprint?: string
+}
+
 interface MihomoNetPlugin {
-  request(options: {
-    url: string
-    method: string
-    headers: Record<string, string>
-    body?: string
-    fingerprint?: string
-  }): Promise<{ status: number; body: string }>
+  request(options: NativeRequest & { id?: string }): Promise<{ status: number; body: string }>
+  cancel(options: { id: string }): Promise<void>
   wsOpen(options: { id: string; url: string; fingerprint?: string }): Promise<void>
   wsClose(options: { id: string }): Promise<void>
   saveText(options: { text: string; filename: string; mimeType?: string }): Promise<{ saved: boolean }>
@@ -24,6 +27,7 @@ interface MihomoNetPlugin {
 }
 
 const MihomoNet = registerPlugin<MihomoNetPlugin>('MihomoNet')
+let nextId = 0
 
 /** True inside the Android app, where requests go through native code. */
 export function isNativeApp(): boolean {
@@ -50,18 +54,19 @@ function asCertificateError(error: unknown): CertificateError | null {
   return null
 }
 
-export async function nativeRequest(options: {
-  url: string
-  method: string
-  headers: Record<string, string>
-  body?: string
-  fingerprint?: string
-}): Promise<{ status: number; text: string }> {
+export async function nativeRequest(options: NativeRequest, signal?: AbortSignal): Promise<{ status: number; text: string }> {
+  const id = `r${++nextId}`
+  const cancel = () => void MihomoNet.cancel({ id })
+  signal?.throwIfAborted()
+  signal?.addEventListener('abort', cancel, { once: true })
   try {
-    const { status, body } = await MihomoNet.request(options)
+    const { status, body } = await MihomoNet.request(signal ? { ...options, id } : options)
     return { status, text: body }
   } catch (error) {
+    signal?.throwIfAborted()
     throw asCertificateError(error) ?? error
+  } finally {
+    signal?.removeEventListener('abort', cancel)
   }
 }
 
@@ -69,14 +74,12 @@ export async function nativeRequest(options: {
 export interface StreamSocket {
   onopen: (() => void) | null
   onmessage: ((event: { data: unknown }) => void) | null
-  onclose: (() => void) | null
-  onerror: (() => void) | null
+  onclose: ((error?: CertificateError) => void) | null
   close(): void
 }
 
 const sockets = new Map<string, NativeSocket>()
 let listening: Promise<unknown> | null = null
-let nextId = 0
 
 function listen() {
   listening ??= MihomoNet.addListener('ws', (event) => {
@@ -86,7 +89,7 @@ function listen() {
     else if (event.type === 'message') socket.onmessage?.({ data: event.data })
     else {
       sockets.delete(event.id)
-      socket.onclose?.()
+      socket.onclose?.(event.fingerprint ? new CertificateError(event.fingerprint, !!event.changed) : undefined)
     }
   })
   return listening
@@ -95,14 +98,15 @@ function listen() {
 class NativeSocket implements StreamSocket {
   onopen: (() => void) | null = null
   onmessage: ((event: { data: unknown }) => void) | null = null
-  onclose: (() => void) | null = null
-  onerror: (() => void) | null = null
+  onclose: StreamSocket['onclose'] = null
   private readonly id = `s${++nextId}`
 
   constructor(url: string, fingerprint?: string) {
     sockets.set(this.id, this)
     listen()
-      .then(() => MihomoNet.wsOpen({ id: this.id, url, fingerprint }))
+      .then(() => {
+        if (sockets.has(this.id)) return MihomoNet.wsOpen({ id: this.id, url, fingerprint })
+      })
       .catch(() => {
         if (sockets.delete(this.id)) this.onclose?.()
       })

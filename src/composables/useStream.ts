@@ -1,9 +1,10 @@
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { activeBackend } from '../api/backend'
-import { openStream } from '../api/client'
-import type { StreamSocket } from '../api/native'
+import { ApiCertificateError, openStream } from '../api/client'
+import { CertificateError, type StreamSocket } from '../api/native'
+import { toast, toasts } from './toast'
 
-export type StreamStatus = 'connecting' | 'open' | 'closed'
+export type StreamStatus = 'connecting' | 'open' | 'closed' | 'certificate'
 
 /**
  * Subscribe to one of mihomo's WebSocket streams (/traffic, /memory, /logs,
@@ -25,9 +26,9 @@ export function useStream<T>(
   function close() {
     clearTimeout(retryTimer)
     if (socket) {
+      socket.onopen = null
       socket.onclose = null
       socket.onmessage = null
-      socket.onerror = null
       socket.close()
       socket = null
     }
@@ -35,11 +36,8 @@ export function useStream<T>(
 
   function connect() {
     close()
-    if (document.hidden) {
-      status.value = 'closed'
-      return
-    }
-    if (disposed || !activeBackend.value) {
+    const backend = activeBackend.value
+    if (disposed || document.hidden || !backend) {
       status.value = 'closed'
       return
     }
@@ -63,8 +61,14 @@ export function useStream<T>(
         // Ignore frames that are not JSON.
       }
     }
-    ws.onclose = () => {
+    ws.onclose = (error) => {
       socket = null
+      if (error instanceof CertificateError) {
+        status.value = 'certificate'
+        const { message } = new ApiCertificateError(backend.url, error)
+        if (!toasts.some((t) => t.text === message)) toast(message, 'error')
+        return
+      }
       scheduleRetry()
     }
   }
@@ -78,15 +82,17 @@ export function useStream<T>(
   }
 
   watch(
-    () => [activeBackend.value?.url, activeBackend.value?.secret, JSON.stringify(query?.value ?? {})],
-    () => {
+    [activeBackend, () => query?.value],
+    ([backend], [previous]) => {
+      if (status.value === 'certificate' && backend === previous) return
       attempt = 0
       connect()
     },
-    { immediate: true },
+    { immediate: true, deep: true },
   )
 
   function onVisibilityChange() {
+    if (status.value === 'certificate') return
     if (document.hidden) {
       close()
       status.value = 'closed'

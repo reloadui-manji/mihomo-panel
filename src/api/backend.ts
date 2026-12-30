@@ -27,10 +27,10 @@ function load(): StoredState {
     if (raw) {
       const parsed = JSON.parse(raw) as StoredState
       if (Array.isArray(parsed.backends)) {
-        return {
-          backends: parsed.backends.filter((b) => typeof b?.url === 'string'),
-          active: Number.isInteger(parsed.active) ? parsed.active : 0,
-        }
+        const entries = parsed.backends.map(readBackend)
+        const backends = entries.filter((b) => b !== null)
+        const selected = entries[parsed.active]
+        return { backends, active: selected ? backends.indexOf(selected) : 0 }
       }
     }
   } catch {
@@ -47,10 +47,32 @@ watch(
   { deep: true },
 )
 
+function validController(value: string): boolean {
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\s\\?#]/.test(value)) return false
+  try {
+    const parsed = new URL(value)
+    return !parsed.username && !parsed.password
+  } catch {
+    return false
+  }
+}
+
 export function normalizeUrl(url: string): string {
   let value = url.trim()
-  if (!/^https?:\/\//i.test(value)) value = `http://${value}`
+  if (!/^[a-z][\w+.-]*:\/\//i.test(value)) value = `http://${value}`
+  if (!validController(value)) throw new Error('控制器地址无效，请填写 HTTP 或 HTTPS 地址')
   return value.replace(/\/+$/, '')
+}
+
+function readBackend(b: Partial<Backend>): Backend | null {
+  if (typeof b?.url !== 'string' || (b.secret !== undefined && typeof b.secret !== 'string')) return null
+  try {
+    const entry: Backend = { url: normalizeUrl(b.url), secret: b.secret ?? '' }
+    if (typeof b.fingerprint === 'string' && b.fingerprint) entry.fingerprint = b.fingerprint
+    return entry
+  } catch {
+    return null
+  }
 }
 
 export const backends = computed(() => state.backends)
@@ -81,7 +103,9 @@ export function selectBackend(index: number): void {
 }
 
 export function removeBackend(index: number): void {
+  if (!Number.isInteger(index) || index < 0 || index >= state.backends.length) return
   state.backends.splice(index, 1)
+  if (index < state.active) state.active--
   if (state.active >= state.backends.length) state.active = Math.max(0, state.backends.length - 1)
 }
 
@@ -107,36 +131,34 @@ export function importBackends(text: string): number {
   }
   const list = Array.isArray(data) ? data : (data as { backends?: unknown })?.backends
   if (!Array.isArray(list)) throw new Error('文件里没有后端列表')
-  const valid = list.filter(
-    (b): b is Backend => typeof b?.url === 'string' && b.url.trim() !== '' && (b.secret === undefined || typeof b.secret === 'string'),
-  )
+  const valid = list.map(readBackend).filter((b) => b !== null)
   if (!valid.length) throw new Error('文件里没有可用的后端')
-  const keep = state.backends[state.active]?.url
-  for (const b of valid) {
-    const url = normalizeUrl(b.url)
-    const index = state.backends.findIndex((x) => x.url === url)
-    const entry: Backend = { url, secret: b.secret ?? '' }
-    if (typeof b.fingerprint === 'string' && b.fingerprint) entry.fingerprint = b.fingerprint
+  for (const entry of valid) {
+    const index = state.backends.findIndex((x) => x.url === entry.url)
     if (index >= 0) state.backends[index] = entry
     else state.backends.push(entry)
   }
-  const back = keep ? state.backends.findIndex((x) => x.url === keep) : -1
-  state.active = back >= 0 ? back : 0
   return valid.length
 }
 
 /**
- * Read `?hostname=&port=&secret=` (the convention used by yacd and metacubexd)
- * from the page URL so a link can preconfigure the panel.
+ * Consume the link before Vue Router captures the URL as its history base.
  */
 export function backendFromLocation(): Backend | null {
-  const params = new URLSearchParams(window.location.search)
+  const page = new URL(window.location.href)
+  const params = page.searchParams
   const hostname = params.get('hostname')
-  if (!hostname) return null
+  if (!params.has('hostname') && !params.has('secret')) return null
+  const secret = params.get('secret') ?? ''
   const port = params.get('port')
   const https = params.get('https') === 'true' || params.get('https') === '1'
+  for (const key of ['hostname', 'port', 'secret', 'https']) params.delete(key)
+  window.history.replaceState(window.history.state, '', page.href)
+  if (!hostname || /[\s/@\\?#]/.test(hostname) || (port && !/^\d+$/.test(port))) return null
   const url = `${https ? 'https' : 'http'}://${hostname}${port ? `:${port}` : ''}`
-  return { url, secret: params.get('secret') ?? '' }
+  if (!validController(url)) return null
+  const known = state.backends.find((b) => b.url === url)
+  return { ...known, url, secret }
 }
 
 /** Best guess for the setup form: the page's own origin when served by mihomo. */

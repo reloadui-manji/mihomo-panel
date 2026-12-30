@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { activeBackend, activeIndex, backends, selectBackend } from './api/backend'
 import { coreVersion as version, watchCoreVersion } from './composables/coreVersion'
@@ -18,6 +18,9 @@ const links = [
   { to: '/config', label: '配置' },
 ]
 
+// Remount views when credentials change without putting secrets in a Vue key.
+const backendRevision = ref(0)
+watch(activeBackend, () => backendRevision.value++, { deep: true })
 watchCoreVersion()
 // mihomo keeps no log history, so collect from the start.
 startLogs()
@@ -78,9 +81,9 @@ const statusText = computed(() => (version.value ? `mihomo ${version.value}` : '
       </div>
     </aside>
     <main class="content">
-      <RouterView :key="activeBackend?.url ?? ''" />
+      <RouterView :key="backendRevision" />
     </main>
-    <div class="toasts">
+    <div class="toasts" aria-live="polite">
       <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </div>
   </div>

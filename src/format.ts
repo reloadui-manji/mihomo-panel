@@ -11,8 +11,9 @@ export function formatSpeed(bytesPerSecond: number): string {
   return `${formatBytes(bytesPerSecond)}/s`
 }
 
-export function formatDuration(since: string, now = Date.now()): string {
-  const seconds = Math.max(0, Math.floor((now - new Date(since).getTime()) / 1000))
+export function formatDuration(since: number, now = Date.now()): string {
+  if (!Number.isFinite(since)) return '—'
+  const seconds = Math.max(0, Math.floor((now - since) / 1000))
   if (seconds < 60) return `${seconds} 秒`
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes} 分`
@@ -21,7 +22,6 @@ export function formatDuration(since: string, now = Date.now()): string {
   return `${Math.floor(hours / 24)} 天 ${hours % 24} 时`
 }
 
-/** CSS class for a latency value: 0 means untested or failed. */
 /** Marks in place of a latency: the test timed out, or mihomo reported an error. */
 export const DELAY_TIMEOUT = -1
 export const DELAY_FAILED = -2

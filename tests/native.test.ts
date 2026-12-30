@@ -8,7 +8,8 @@ const plugin = vi.hoisted(() => {
   return {
     listeners,
     request: vi.fn(),
-    wsOpen: vi.fn(async () => {}),
+    cancel: vi.fn(async () => {}),
+    wsOpen: vi.fn(async (_options: { id: string; url: string; fingerprint?: string }) => {}),
     wsClose: vi.fn(async () => {}),
     saveText: vi.fn(async () => ({ saved: true })),
     addListener: vi.fn(async (_event: string, listener: (event: Record<string, unknown>) => void) => {
@@ -25,6 +26,8 @@ vi.mock('@capacitor/core', () => ({
 
 import { activeBackend, backends, exportBackends, importBackends, removeBackend, saveBackend } from '../src/api/backend'
 import { ApiCertificateError, openStream, request } from '../src/api/client'
+import { toasts } from '../src/composables/toast'
+import ConnectionsView from '../src/views/ConnectionsView.vue'
 import SetupView from '../src/views/SetupView.vue'
 
 const FP = 'AA:BB:CC'
@@ -36,9 +39,12 @@ function untrusted(changed = false) {
 beforeEach(() => {
   while (backends.value.length) removeBackend(0)
   plugin.request.mockReset()
+  plugin.wsOpen.mockClear()
+  toasts.splice(0)
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -74,6 +80,44 @@ describe('native transport', () => {
     await expect(request('/version')).rejects.toThrow('密钥不正确')
   })
 
+  it('cancels a pending native call with the same request id', async () => {
+    saveBackend({ url: 'https://box', secret: '' })
+    const controller = new AbortController()
+    plugin.request.mockRejectedValue(new Error('cancelled'))
+    const pending = request('/version', { signal: controller.signal })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    const { id } = plugin.request.mock.calls[0][0]
+    expect(id).toBeTruthy()
+    expect(plugin.cancel).toHaveBeenCalledWith({ id })
+  })
+
+  it('never opens a socket closed before listener registration', async () => {
+    saveBackend({ url: 'https://box', secret: '' })
+    openStream('/traffic').close()
+    await flushPromises()
+    expect(plugin.wsOpen).not.toHaveBeenCalled()
+  })
+
+  it('pauses retries after a certificate change until a new fingerprint is saved', async () => {
+    vi.useFakeTimers()
+    saveBackend({ url: 'https://box', secret: '', fingerprint: 'old' })
+    await flushPromises()
+    const wrapper = mount(ConnectionsView)
+    await flushPromises()
+    const [{ id }] = plugin.wsOpen.mock.calls[0]
+    for (const listener of plugin.listeners) listener({ id, type: 'close', fingerprint: FP, changed: true })
+    expect(toasts[0].text).toContain('证书和上次确认的不一样')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(wrapper.text()).toContain('核对证书指纹')
+    expect(plugin.wsOpen).toHaveBeenCalledTimes(1)
+    saveBackend({ url: 'https://box', secret: '', fingerprint: FP })
+    await flushPromises()
+    expect(plugin.wsOpen.mock.calls[1][0].fingerprint).toBe(FP)
+    wrapper.unmount()
+  })
+
   it('opens streams natively and delivers their frames', async () => {
     saveBackend({ url: 'https://10.0.0.1:9090', secret: 'k', fingerprint: FP })
     const socket = openStream('/traffic')
@@ -83,9 +127,7 @@ describe('native transport', () => {
     socket.onclose = () => (closed = true)
     await flushPromises()
 
-    const [{ id, url, fingerprint }] = plugin.wsOpen.mock.calls.at(-1) as unknown as [
-      { id: string; url: string; fingerprint: string },
-    ]
+    const [{ id, url, fingerprint }] = plugin.wsOpen.mock.calls.at(-1)!
     expect(url).toBe('wss://10.0.0.1:9090/traffic?token=k')
     expect(fingerprint).toBe(FP)
     for (const listener of plugin.listeners) listener({ id, type: 'message', data: '{"up":1}' })

@@ -39,10 +39,10 @@ function confirmCertificate(error: ApiCertificateError): boolean {
 async function connect() {
   error.value = ''
   checking.value = true
-  const normalized = normalizeUrl(url.value)
-  const known = backends.value.find((b) => b.url === normalized)
-  const backend = { url: normalized, secret: secret.value.trim(), fingerprint: known?.fingerprint }
   try {
+    const normalized = normalizeUrl(url.value)
+    const known = backends.value.find((b) => b.url === normalized)
+    const backend = { url: normalized, secret: secret.value.trim(), fingerprint: known?.fingerprint }
     let version: string
     try {
       ;({ version } = await api.version({ backend }))
@@ -83,7 +83,7 @@ async function exportFile() {
   link.href = URL.createObjectURL(blob)
   link.download = 'mihomo-panel-backends.json'
   link.click()
-  URL.revokeObjectURL(link.href)
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
 async function importFile(event: Event) {

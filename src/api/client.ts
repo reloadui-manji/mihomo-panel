@@ -24,20 +24,15 @@ export class ApiCertificateError extends ApiError {
   }
 }
 
-function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise
-  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'))
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
-  })
-}
-
 type Query = Record<string, string | number | boolean | undefined>
 
 function buildUrl(base: string, path: string, query?: Query): string {
-  const url = new URL(base + path)
+  let url: URL
+  try {
+    url = new URL(base + path)
+  } catch {
+    throw new ApiError('控制器地址无效，请填写 HTTP 或 HTTPS 地址', 0)
+  }
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(key, String(value))
@@ -76,8 +71,8 @@ export async function request<T = unknown>(path: string, options: RequestOptions
   let text: string
   try {
     if (isNativeApp()) {
-      ;({ status, text } = await abortable(
-        nativeRequest({ url, method, headers, body, fingerprint: backend.fingerprint }),
+      ;({ status, text } = await nativeRequest(
+        { url, method, headers, body, fingerprint: backend.fingerprint },
         options.signal,
       ))
     } else {

@@ -46,45 +46,53 @@ const TYPE_LABELS: Record<string, string> = {
 
 <template>
   <section class="card group">
-    <header class="group-header" @click="emit('toggle')">
+    <header class="group-header">
       <div class="title">
-        <h2>{{ group.name }}</h2>
+        <h2>
+          <button class="group-toggle" :aria-expanded="open" @click="emit('toggle')">{{ group.name }}</button>
+        </h2>
         <span class="badge">{{ TYPE_LABELS[group.type] ?? group.type }}</span>
         <span class="badge">{{ group.all?.length ?? 0 }}</span>
       </div>
       <div class="now">
         <span class="now-name">{{ group.now || '—' }}</span>
         <span v-if="group.now && nowDelay" :class="delayClass(nowDelay)">{{ delayText(nowDelay) }}</span>
-        <button class="small" :disabled="testing" @click.stop="emit('test')">{{ testing ? '测速中…' : '测速' }}</button>
-        <span class="chevron" :class="{ open }">›</span>
+        <button class="small" :aria-label="`${group.name} 整组${testing ? '测速中…' : '测速'}`" :disabled="testing" @click="emit('test')">
+          {{ testing ? '测速中…' : '测速' }}
+        </button>
+        <span class="chevron" :class="{ open }" aria-hidden="true">›</span>
       </div>
     </header>
 
     <div v-if="open" class="nodes">
-      <button
+      <div
         v-for="name in members"
         :key="name"
         class="node"
-        :class="{ current: name === group.now, selectable, locked: !selectable }"
-        :aria-disabled="!selectable"
-        :title="selectable ? `切换到 ${name}` : '此类型的组由 mihomo 自动选择'"
-        @click="emit('select', name)"
+        :class="{ current: name === group.now, selectable }"
       >
-        <span class="node-name">{{ name }}</span>
+        <button
+          class="node-name"
+          :disabled="!selectable"
+          :aria-pressed="name === group.now"
+          :title="selectable ? `切换到 ${name}` : '此类型的组由 mihomo 自动选择'"
+          @click="emit('select', name)"
+        >{{ name }}</button>
         <span class="node-meta">
           <span class="muted">{{ proxies[name]?.type ?? '' }}</span>
           <span v-if="proxies[name]?.udp" class="badge">UDP</span>
-          <span
-            class="node-delay"
-            :class="delayClass(delayOf(name))"
-            role="button"
-            :title="failures?.[name] ?? '单独测速'"
-            @click.stop="emit('testNode', name)"
-          >
-            {{ testingNodes.has(name) ? '…' : delayText(delayOf(name)) }}
-          </span>
         </span>
-      </button>
+        <button
+          class="node-delay"
+          :class="delayClass(delayOf(name))"
+          :disabled="testingNodes.has(name)"
+          :aria-label="`${name}，${testingNodes.has(name) ? '测速中…' : delayText(delayOf(name))}，单独测速`"
+          :title="failures?.[name] ?? '单独测速'"
+          @click="emit('testNode', name)"
+        >
+          {{ testingNodes.has(name) ? '…' : delayText(delayOf(name)) }}
+        </button>
+      </div>
     </div>
   </section>
 </template>
@@ -95,12 +103,12 @@ const TYPE_LABELS: Record<string, string> = {
 }
 
 .group-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 14px 16px;
-  cursor: pointer;
   flex-wrap: wrap;
 }
 
@@ -113,9 +121,40 @@ const TYPE_LABELS: Record<string, string> = {
 }
 
 .title h2 {
+  min-width: 0;
+}
+
+.group-toggle,
+.node-name,
+.node-delay {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: none;
+}
+
+.group-toggle,
+.node-name {
+  display: block;
+  max-width: 100%;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Keep the whole header/card clickable, with the test button above it. */
+.group-toggle::after,
+.node-name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+
+.now button,
+.node-delay {
+  position: relative;
 }
 
 .now-name {
@@ -145,28 +184,17 @@ const TYPE_LABELS: Record<string, string> = {
 }
 
 .node {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  text-align: left;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 6px;
   padding: 8px 10px;
   background: var(--surface-2);
-  border-color: transparent;
-  white-space: normal;
+  border: 1px solid transparent;
+  border-radius: 8px;
 }
 
-/* Automatic groups: the node isn't selectable, but its latency still is testable. */
-.node.locked {
-  cursor: default;
-}
-
-.node.locked:hover:not(:disabled) {
-  border-color: transparent;
-  color: inherit;
-}
-
-.node.locked.current:hover:not(:disabled) {
+.node.selectable:hover {
   border-color: var(--accent);
 }
 
@@ -176,10 +204,9 @@ const TYPE_LABELS: Record<string, string> = {
 }
 
 .node-name {
+  grid-column: 1 / -1;
   font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  opacity: 1;
 }
 
 .node-meta {
@@ -187,11 +214,20 @@ const TYPE_LABELS: Record<string, string> = {
   align-items: center;
   gap: 6px;
   font-size: 12px;
+  overflow: hidden;
+}
+
+.node-meta .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .node-delay {
-  margin-left: auto;
-  cursor: pointer;
+  min-width: 48px;
+  min-height: 28px;
+  font-size: 12px;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 

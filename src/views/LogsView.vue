@@ -48,6 +48,7 @@ const levels: LogLevel[] = ['debug', 'info', 'warning', 'error']
         <template v-else-if="status === 'open'">
           已连接，还没有新的 {{ level }} 级别以上的日志。mihomo 只推送新产生的日志，不保留历史；面板打开期间会一直在后台收集。
         </template>
+        <template v-else-if="status === 'certificate'">请到「添加 / 管理」核对证书指纹</template>
         <template v-else>正在连接…</template>
       </p>
       <ol v-else class="log">

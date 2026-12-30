@@ -48,7 +48,7 @@ export interface ProxyProvider {
   name: string
   type: string
   vehicleType: string
-  proxies: Proxy[]
+  proxies: Proxy[] | null
   updatedAt?: string
   subscriptionInfo?: { Upload?: number; Download?: number; Total?: number; Expire?: number }
 }
@@ -149,18 +149,17 @@ export const api = {
   proxies: () => request<{ proxies: Record<string, Proxy> }>('/proxies'),
   selectProxy: (group: string, name: string) =>
     request(`/proxies/${enc(group)}`, { method: 'PUT', body: { name } }),
-  proxyDelay: (name: string, url: string, timeout: number) =>
-    request<{ delay: number }>(`/proxies/${enc(name)}/delay`, { query: { url, timeout } }),
-  groupDelay: (name: string, url: string, timeout: number) =>
-    request<Record<string, number>>(`/group/${enc(name)}/delay`, { query: { url, timeout } }),
+  proxyDelay: (name: string, url: string, timeout: number, options: RequestOptions) =>
+    request<{ delay: number }>(`/proxies/${enc(name)}/delay`, { ...options, query: { url, timeout } }),
 
   proxyProviders: () => request<{ providers: Record<string, ProxyProvider> }>('/providers/proxies'),
   updateProxyProvider: (name: string) => request(`/providers/proxies/${enc(name)}`, { method: 'PUT' }),
   /** Re-download the panel from `external-ui-url` into the `external-ui` folder. */
   upgradeUI: () => request('/upgrade/ui', { method: 'POST' }),
   /** Latency of a node that comes from a proxy provider (subscription). */
-  providerProxyDelay: (provider: string, name: string, url: string, timeout: number) =>
+  providerProxyDelay: (provider: string, name: string, url: string, timeout: number, options: RequestOptions) =>
     request<{ delay: number }>(`/providers/proxies/${enc(provider)}/${enc(name)}/healthcheck`, {
+      ...options,
       query: { url, timeout },
     }),
   healthcheckProxyProvider: (name: string) =>

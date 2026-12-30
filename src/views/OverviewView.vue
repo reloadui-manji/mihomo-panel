@@ -75,7 +75,8 @@ useStream<ConnectionsSnapshot>(
     <div class="card">
       <div class="page-header chart-header">
         <h2>实时流量</h2>
-        <span class="muted">{{ status === 'open' ? '最近 60 秒' : '正在连接…' }}</span>
+        <span v-if="status === 'certificate'" class="muted">请到「添加 / 管理」核对证书指纹</span>
+        <span v-else class="muted">{{ status === 'open' ? '最近 60 秒' : '正在连接…' }}</span>
       </div>
       <TrafficChart :up="up" :down="down" :size="POINTS" />
     </div>

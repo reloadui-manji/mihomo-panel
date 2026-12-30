@@ -1,6 +1,9 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { activeBackend, backendFromLocation, saveBackend } from './api/backend'
 
+const fromLink = backendFromLocation()
+if (fromLink) saveBackend(fromLink)
+
 // Hash history: works from any sub-path (mihomo external-ui, GitHub Pages)
 // without server-side rewrites.
 export const router = createRouter({
@@ -16,9 +19,6 @@ export const router = createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
-
-const fromLink = backendFromLocation()
-if (fromLink) saveBackend(fromLink)
 
 router.beforeEach((to) => {
   if (to.name !== 'setup' && !activeBackend.value) return { name: 'setup' }

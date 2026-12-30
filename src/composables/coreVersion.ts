@@ -5,27 +5,28 @@ import { api } from '../api/mihomo'
 /** Version of the mihomo core behind the active backend; empty when unreachable. */
 export const coreVersion = ref('')
 
-export async function refreshCoreVersion(): Promise<string> {
-  if (!activeBackend.value) {
-    coreVersion.value = ''
-    return ''
-  }
-  try {
-    coreVersion.value = (await api.version()).version
-  } catch {
-    coreVersion.value = ''
-  }
-  return coreVersion.value
+let sequence = 0
+
+export function setCoreVersion(version: string) {
+  sequence++
+  coreVersion.value = version
 }
 
 /** Follow the active backend; call from the app shell's setup. */
 export function watchCoreVersion(): void {
   watch(
-    () => activeBackend.value?.url,
-    () => {
-      coreVersion.value = ''
-      void refreshCoreVersion()
+    activeBackend,
+    async (backend) => {
+      setCoreVersion('')
+      if (!backend) return
+      const current = sequence
+      try {
+        const { version } = await api.version({ backend })
+        if (current === sequence && backend === activeBackend.value) setCoreVersion(version)
+      } catch {
+        // Already cleared for this request. A newer result must stay intact.
+      }
     },
-    { immediate: true },
+    { immediate: true, deep: true },
   )
 }
