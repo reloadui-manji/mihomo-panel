@@ -74,6 +74,8 @@ export interface ConnectionMetadata {
   type: string
   sourceIP: string
   destinationIP: string
+  destinationGeoIP?: string[] | null
+  remoteDestination?: string
   sourcePort: string
   destinationPort: string
   host: string

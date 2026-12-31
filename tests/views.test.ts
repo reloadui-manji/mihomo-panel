@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { saveBackend } from '../src/api/backend'
 import { api } from '../src/api/mihomo'
 import { toasts } from '../src/composables/toast'
 import ConnectionsView from '../src/views/ConnectionsView.vue'
+import OverviewView from '../src/views/OverviewView.vue'
 import ProxiesView from '../src/views/ProxiesView.vue'
 import RulesView from '../src/views/RulesView.vue'
 import { FakeSocket, installFakeSocket, mockFetch } from './helpers'
@@ -210,6 +212,7 @@ describe('ConnectionsView', () => {
       type: 'HTTP',
       sourceIP: '192.168.1.5',
       destinationIP: '1.2.3.4',
+      destinationGeoIP: ['us'],
       sourcePort: '50000',
       destinationPort: '443',
       host: 'example.com',
@@ -221,6 +224,70 @@ describe('ConnectionsView', () => {
     chains: ['JP', 'Proxy'],
     rule: 'DOMAIN-SUFFIX',
     rulePayload: 'example.com',
+  })
+
+  it('maps all connections from the existing overview stream and clears stale regions', async () => {
+    const wrapper = mount(OverviewView)
+    const socket = FakeSocket.last('/connections')
+    const us = connection(0)
+    const japan = { ...us, id: 'jp', metadata: { ...us.metadata, destinationGeoIP: ['private', 'jp'] } }
+    const unknown = { ...us, id: 'unknown', metadata: { ...us.metadata, destinationGeoIP: null, destinationIP: '', remoteDestination: '8.8.8.8' } }
+    socket.emit({ connections: [us, { ...us, id: 'other' }, japan, unknown] })
+    await flushPromises()
+    expect(FakeSocket.instances.filter((s) => new URL(s.url).pathname === '/connections')).toHaveLength(1)
+    expect(wrapper.findAll('.route')).toHaveLength(2)
+    expect(wrapper.get('.callout').text()).toBe('美国 · 2')
+    expect(wrapper.get('.unknown').text()).toContain('1')
+    await wrapper.findAll('.places button')[1].trigger('click')
+    expect(wrapper.get('.callout').text()).toBe('日本 · 1')
+    socket.emit({ connections: null })
+    await flushPromises()
+    expect(wrapper.find('.route').exists()).toBe(false)
+    expect(wrapper.text()).toContain('暂无活动连接')
+  })
+
+  it('keeps the map in sync with device selection, search and pause', async () => {
+    const wrapper = mount(ConnectionsView)
+    const socket = FakeSocket.last('/connections')
+    const us = connection(0)
+    const japan = { ...us, id: 'jp', metadata: { ...us.metadata, sourceIP: '192.168.1.8', destinationIP: '9.8.7.6', destinationGeoIP: ['JP'] } }
+    socket.emit({ connections: [us, japan] })
+    await flushPromises()
+    expect(wrapper.findAll('.route')).toHaveLength(2)
+    await wrapper.get('.search').setValue('日本')
+    expect(wrapper.get('.location').text()).toContain('日本 · 9.8.7.6')
+    expect(wrapper.get('.callout').text()).toBe('日本 · 1')
+    await wrapper.get('.search').setValue('1.2.3.4')
+    expect(wrapper.get('.callout').text()).toBe('美国 · 1')
+    await wrapper.get('.search').setValue('')
+    await wrapper.get('.source-select').setValue('192.168.1.8')
+    expect(wrapper.findAll('.route')).toHaveLength(1)
+    await wrapper.get('.toolbar button').trigger('click')
+    socket.emit({ connections: [us] })
+    await flushPromises()
+    expect(wrapper.get('.callout').text()).toBe('日本 · 1')
+    await wrapper.get('.toolbar button').trigger('click')
+    socket.emit({ connections: [us] })
+    await flushPromises()
+    expect(wrapper.find('.route').exists()).toBe(false)
+  })
+
+  it('loads one local database for missing IPv4 and IPv6 regions without sending IPs', async () => {
+    const fetch = vi.fn(async () => new Response(readFileSync('src/assets/geoip.bin')))
+    vi.stubGlobal('fetch', fetch)
+    const wrapper = mount(ConnectionsView)
+    const sample = connection(0)
+    const ips = ['8.8.8.8', '2001:4860:4860::8888', '::ffff:8.8.8.8', '192.168.1.2', '198.18.0.1', '::1', 'invalid']
+    const connections = ips.map((destinationIP) => ({
+      ...sample, id: destinationIP, metadata: { ...sample.metadata, destinationIP, destinationGeoIP: null },
+    }))
+    FakeSocket.last('/connections').emit({ connections: [...connections, {
+      ...sample, id: 'direct', chains: ['DIRECT'],
+      metadata: { ...sample.metadata, destinationIP: '', remoteDestination: '8.8.8.8', destinationGeoIP: [] },
+    }] })
+    await vi.waitFor(() => expect(wrapper.get('.callout').text()).toBe('美国 · 4'))
+    expect(wrapper.get('.unknown').text()).toContain('4')
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/geoip\.bin$/))
   })
 
   it('orders fractional and whole seconds chronologically', async () => {

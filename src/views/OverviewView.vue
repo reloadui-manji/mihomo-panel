@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import type { ConnectionsSnapshot, Memory, Traffic } from '../api/mihomo'
+import { ref, shallowRef } from 'vue'
+import type { Connection, ConnectionsSnapshot, Memory, Traffic } from '../api/mihomo'
+import ConnectionMap from '../components/ConnectionMap.vue'
 import TrafficChart from '../components/TrafficChart.vue'
 import { useStream } from '../composables/useStream'
 import { formatBytes, formatSpeed } from '../format'
@@ -11,7 +12,8 @@ const up = ref<number[]>([])
 const down = ref<number[]>([])
 const current = ref<Traffic>({ up: 0, down: 0 })
 const memory = ref(0)
-const totals = ref({ up: 0, down: 0, connections: 0 })
+const totals = ref({ up: 0, down: 0 })
+const connections = shallowRef<Connection[]>([])
 
 function push(series: number[], value: number) {
   series.push(value)
@@ -31,11 +33,8 @@ useStream<Memory>('/memory', (m) => {
 useStream<ConnectionsSnapshot>(
   '/connections',
   (snap) => {
-    totals.value = {
-      up: snap.uploadTotal,
-      down: snap.downloadTotal,
-      connections: snap.connections?.length ?? 0,
-    }
+    totals.value = { up: snap.uploadTotal, down: snap.downloadTotal }
+    connections.value = snap.connections ?? []
   },
   ref({ interval: 3000 }),
 )
@@ -64,7 +63,7 @@ useStream<ConnectionsSnapshot>(
       </div>
       <div class="card">
         <div class="stat-label">活动连接</div>
-        <div class="stat-value">{{ totals.connections }}</div>
+        <div class="stat-value">{{ connections.length }}</div>
       </div>
       <div class="card">
         <div class="stat-label">内存占用</div>
@@ -80,6 +79,8 @@ useStream<ConnectionsSnapshot>(
       </div>
       <TrafficChart :up="up" :down="down" :size="POINTS" />
     </div>
+
+    <ConnectionMap :connections="connections" />
   </div>
 </template>
 

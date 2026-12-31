@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { api, type Connection, type ConnectionsSnapshot } from '../api/mihomo'
+import ConnectionMap from '../components/ConnectionMap.vue'
 import { useStream } from '../composables/useStream'
 import { attempt, toast } from '../composables/toast'
 import { useBackendTask } from '../composables/useBackendTask'
 import { formatBytes, formatDuration, formatSpeed } from '../format'
+import { destinationIP, destinationRegion } from '../geoip'
 
 interface Row extends Connection {
   startMs: number
@@ -60,8 +62,8 @@ const { status } = useStream<ConnectionsSnapshot>(
 
 function host(c: Connection): string {
   const m = c.metadata
-  const name = m.host || m.sniffHost || m.destinationIP
-  return `${name}:${m.destinationPort}`
+  const name = m.host || m.sniffHost || destinationIP(c)
+  return `${name.includes(':') ? `[${name}]` : name}:${m.destinationPort}`
 }
 
 function chain(c: Connection): string {
@@ -108,9 +110,10 @@ const visible = computed(() => {
   const q = search.value.trim().toLowerCase()
   const filtered = q
     ? fromSource.value.filter((c) =>
-        [host(c), chain(c), rule(c), c.metadata.process ?? '', c.metadata.sourceIP].some((s) =>
-          s.toLowerCase().includes(q),
-        ),
+        [
+          host(c), destinationIP(c), destinationRegion(c)?.name ?? '',
+          chain(c), rule(c), c.metadata.process ?? '', c.metadata.sourceIP,
+        ].some((s) => s.toLowerCase().includes(q)),
       )
     : fromSource.value
   const sorted = [...filtered]
@@ -130,7 +133,11 @@ const visible = computed(() => {
   return sorted
 })
 
-const shown = computed(() => visible.value.slice(0, limit.value))
+const shown = computed(() => visible.value.slice(0, limit.value).map((c) => {
+  const ip = c.metadata.host || c.metadata.sniffHost ? destinationIP(c) : ''
+  const location = [destinationRegion(c)?.name, ip].filter(Boolean).join(' · ')
+  return { ...c, location }
+}))
 
 async function closeOne(id: string) {
   await attempt(() => api.closeConnection(id))
@@ -182,7 +189,7 @@ async function closeAll() {
           <option value="">全部设备</option>
           <option v-for="s in sources" :key="s.ip" :value="s.ip">{{ s.ip }}（{{ s.count }}）</option>
         </select>
-        <input v-model="search" placeholder="搜索主机、规则、链路、进程" class="search" />
+        <input v-model="search" placeholder="搜索主机、IP、地区等" aria-label="搜索主机、IP、地区、规则、链路或进程" class="search" />
         <select v-model="sortKey">
           <option value="start">最新</option>
           <option value="downSpeed">下载速度</option>
@@ -195,6 +202,8 @@ async function closeAll() {
         </button>
       </div>
     </div>
+
+    <ConnectionMap v-show="visible.length" :connections="visible" />
 
     <div class="card table-card">
       <p v-if="status === 'certificate'" class="empty">请到「添加 / 管理」核对证书指纹</p>
@@ -219,7 +228,10 @@ async function closeAll() {
           </thead>
           <tbody>
             <tr v-for="c in shown" :key="c.id">
-              <td class="host stack-title" :title="host(c)">{{ host(c) }}</td>
+              <td class="stack-title" :title="[host(c), c.location].filter(Boolean).join(' · ')">
+                <span class="host">{{ host(c) }}</span>
+                <span v-if="c.location" class="location">{{ c.location }}</span>
+              </td>
               <td class="col-wide" data-label="类型"><span class="badge">{{ c.metadata.network }}</span> <span class="muted">{{ c.metadata.type }}</span></td>
               <td data-label="规则" :title="rule(c)">{{ rule(c) }}</td>
               <td data-label="链路" :title="chain(c)">{{ chain(c) }}</td>
@@ -257,6 +269,15 @@ async function closeAll() {
 
 .table-card {
   padding: 0;
+}
+
+.location {
+  display: block;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .link {
@@ -336,6 +357,10 @@ async function closeAll() {
 
   .conn-table td {
     overflow: visible;
+  }
+
+  .conn-table .stack-title {
+    display: block;
   }
 }
 </style>

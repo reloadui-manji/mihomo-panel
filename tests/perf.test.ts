@@ -16,6 +16,7 @@ function connection(i: number) {
     id: `c${i}`,
     metadata: {
       network: 'tcp', type: 'HTTP', sourceIP: '192.168.1.5', destinationIP: '1.2.3.4',
+      destinationGeoIP: ['us'],
       sourcePort: '1', destinationPort: '443', host: `h${i}.com`,
     },
     upload: 0, download: 0, start: new Date(i * 1000).toISOString(),
@@ -55,6 +56,8 @@ describe('performance', () => {
     FakeSocket.last('/connections').emit({ downloadTotal: 0, uploadTotal: 0, connections: list })
     await flushPromises()
     expect(wrapper.findAll('tbody tr')).toHaveLength(200)
+    expect(wrapper.get('.callout').text()).toBe('美国 · 450')
+    expect(wrapper.findAll('.route')).toHaveLength(1)
     await wrapper.find('.more button').trigger('click')
     expect(wrapper.findAll('tbody tr')).toHaveLength(400)
   })
