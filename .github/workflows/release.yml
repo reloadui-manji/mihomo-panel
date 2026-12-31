@@ -29,6 +29,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          VITE_PANEL_VERSION: ${{ github.event.release.tag_name || github.ref_name }}
       - name: Package dist
         run: cd dist && zip -r "../mihomo-panel.zip" .
       - name: Create release

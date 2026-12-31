@@ -95,6 +95,13 @@ h2 {
   font-weight: 600;
 }
 
+.brand small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
 .sidebar nav {
   display: flex;
   flex-direction: column;
@@ -254,6 +261,11 @@ h2 {
     padding: 10px 12px 0;
     border-right: none;
     border-bottom: 1px solid var(--border);
+  }
+
+  .brand small {
+    display: inline;
+    margin-left: 4px;
   }
 
   .sidebar nav {

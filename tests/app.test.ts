@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent, h } from 'vue'
+import { version as packageVersion } from '../package.json'
 import App from '../src/App.vue'
 import { activeBackend, backends, removeBackend, saveBackend, selectBackend } from '../src/api/backend'
 import { stopLogs } from '../src/composables/logs'
@@ -31,7 +32,17 @@ beforeEach(() => {
 
 afterEach(() => {
   stopLogs()
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
+})
+
+it('shows the build version before connecting a backend', async () => {
+  while (backends.value.length) removeBackend(0)
+  vi.stubEnv('VITE_PANEL_VERSION', 'v0.1.0.42')
+  const router = makeRouter()
+  await router.push('/setup')
+  const wrapper = mount(App, { global: { plugins: [router] } })
+  expect(wrapper.get('.brand small').text()).toBe('v0.1.0.42')
 })
 
 describe('sidebar backend switcher', () => {
@@ -88,6 +99,7 @@ describe('sidebar backend switcher', () => {
   })
 
   it('lists saved backends and switches with one click', async () => {
+    vi.stubEnv('VITE_PANEL_VERSION', undefined)
     mockFetch((call) => (call.path === '/version' ? { body: { version: 'v1.19.0' } } : undefined))
     const router = makeRouter()
     await router.push('/')
@@ -97,6 +109,7 @@ describe('sidebar backend switcher', () => {
     const buttons = wrapper.findAll('.backends button.backend')
     expect(buttons.map((b) => b.find('.backend-text span').text())).toEqual(['10.0.0.1:9090', '10.0.0.2:9090'])
     expect(buttons[0].classes()).toContain('active')
+    expect(wrapper.get('.brand small').text()).toBe(`v${packageVersion}`)
     expect(buttons[0].text()).toContain('mihomo v1.19.0')
 
     await buttons[1].trigger('click')

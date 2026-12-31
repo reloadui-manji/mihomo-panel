@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { version as packageVersion } from '../package.json'
 import { activeBackend, activeIndex, backends, selectBackend } from './api/backend'
-import { coreVersion as version, watchCoreVersion } from './composables/coreVersion'
+import { coreVersion, watchCoreVersion } from './composables/coreVersion'
 import { startLogs } from './composables/logs'
 import { toasts } from './composables/toast'
 
 const route = useRoute()
 const router = useRouter()
+const panelVersion = import.meta.env.VITE_PANEL_VERSION || `v${packageVersion}`
 
 const links = [
   { to: '/', label: '概览' },
@@ -36,7 +38,7 @@ function switchTo(index: number) {
   if (route.name === 'setup') router.push('/')
 }
 
-const statusText = computed(() => (version.value ? `mihomo ${version.value}` : '连接不上'))
+const statusText = computed(() => (coreVersion.value ? `mihomo ${coreVersion.value}` : '连接不上'))
 </script>
 
 <template>
@@ -47,7 +49,7 @@ const statusText = computed(() => (version.value ? `mihomo ${version.value}` : '
           <rect width="32" height="32" rx="8" fill="var(--accent)" />
           <path d="M8 22V10l8 7 8-7v12" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span>mihomo panel</span>
+        <span>mihomo panel <small title="面板版本">{{ panelVersion }}</small></span>
       </div>
       <nav>
         <RouterLink v-for="link in links" :key="link.to" :to="link.to" class="nav-link">{{ link.label }}</RouterLink>
@@ -72,7 +74,7 @@ const statusText = computed(() => (version.value ? `mihomo ${version.value}` : '
           :title="index === activeIndex ? b.url : `切换到 ${b.url}`"
           @click="switchTo(index)"
         >
-          <span class="dot" :class="index === activeIndex ? (version ? 'ok' : 'bad') : 'off'"></span>
+          <span class="dot" :class="index === activeIndex ? (coreVersion ? 'ok' : 'bad') : 'off'"></span>
           <span class="backend-text">
             <span>{{ label(b.url) }}</span>
             <small v-if="index === activeIndex">{{ statusText }}</small>

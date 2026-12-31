@@ -31,7 +31,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      - name: Build panel with the same version as the APK
+        run: |
+          version="$(node -p "require('./package.json').version").$GITHUB_RUN_NUMBER"
+          echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
+          VITE_PANEL_VERSION="v$version" npm run build
       # Also publish the build as a zip, so mihomo's external-ui-url can
       # always fetch the newest panel from Pages.
       - name: Package dist for external-ui-url
@@ -53,7 +57,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION_CODE: ${{ github.run_number }}
         run: |
-          export VERSION_NAME="$(node -p "require('./package.json').version").${{ github.run_number }}"
           npx cap sync android
           cd android
           if [ -n "$KEYSTORE_BASE64" ]; then
