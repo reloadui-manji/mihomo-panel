@@ -33,6 +33,7 @@ describe('core upgrade', () => {
     })
     const wrapper = mount(ConfigView)
     await flushPromises()
+    expect(wrapper.text()).not.toContain('检查应用更新')
     await button(wrapper).trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('核心正在重启')

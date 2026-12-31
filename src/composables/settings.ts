@@ -9,12 +9,14 @@ export interface PanelSettings {
   testTimeout: number
   /** Hide proxy groups marked `hidden: true` in the config. */
   hideHiddenGroups: boolean
+  autoCheckAppUpdate: boolean
 }
 
 const defaults: PanelSettings = {
   testUrl: 'https://www.gstatic.com/generate_204',
   testTimeout: 5000,
   hideHiddenGroups: true,
+  autoCheckAppUpdate: true,
 }
 
 export function normalizeTestTimeout(value: number): number {

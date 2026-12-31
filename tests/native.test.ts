@@ -7,6 +7,8 @@ const plugin = vi.hoisted(() => {
   const listeners: ((event: Record<string, unknown>) => void)[] = []
   return {
     listeners,
+    check: vi.fn(),
+    install: vi.fn(),
     request: vi.fn(),
     cancel: vi.fn(async () => {}),
     wsOpen: vi.fn(async (_options: { id: string; url: string; fingerprint?: string }) => {}),
@@ -26,7 +28,10 @@ vi.mock('@capacitor/core', () => ({
 
 import { activeBackend, backends, exportBackends, importBackends, removeBackend, saveBackend } from '../src/api/backend'
 import { ApiCertificateError, openStream, request } from '../src/api/client'
+import { appUpdateStatus, checkAppUpdate, watchAppUpdates } from '../src/composables/appUpdate'
+import { settings } from '../src/composables/settings'
 import { toasts } from '../src/composables/toast'
+import ConfigView from '../src/views/ConfigView.vue'
 import ConnectionsView from '../src/views/ConnectionsView.vue'
 import SetupView from '../src/views/SetupView.vue'
 
@@ -39,13 +44,65 @@ function untrusted(changed = false) {
 beforeEach(() => {
   while (backends.value.length) removeBackend(0)
   plugin.request.mockReset()
+  plugin.check.mockReset()
+  plugin.install.mockReset()
   plugin.wsOpen.mockClear()
   toasts.splice(0)
 })
 
 afterEach(() => {
+  settings.autoCheckAppUpdate = true
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+describe('Android app updates', () => {
+  it('checks without a backend, respects dismissal and throttles foreground checks', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2035-01-01'))
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
+    plugin.check.mockResolvedValue({ current: '0.1.0.9', latest: '0.1.0.10', needsPermission: true })
+    const wrapper = mount({ setup: watchAppUpdates, template: '<div />' })
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('0.1.0.10'))
+    expect(plugin.install).not.toHaveBeenCalled()
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(plugin.check).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(new Date('2035-01-02'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(plugin.install).toHaveBeenCalledTimes(1)
+    expect(plugin.request).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('allows manual checks with auto checks off and reports the installed version', async () => {
+    settings.autoCheckAppUpdate = false
+    await checkAppUpdate(true)
+    expect(plugin.check).not.toHaveBeenCalled()
+    saveBackend({ url: 'https://example.invalid', secret: 'private' })
+    plugin.request.mockResolvedValue({ status: 200, body: '{"mode":"rule"}' })
+    plugin.check.mockResolvedValue({ current: '0.1.0.21' })
+    const wrapper = mount(ConfigView)
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text() === '检查应用更新')!.trigger('click')
+    await flushPromises()
+    expect(plugin.check).toHaveBeenCalledExactlyOnceWith()
+    expect(plugin.install).not.toHaveBeenCalled()
+    expect(toasts[0].text).toContain('已是最新版本 v0.1.0.21')
+    wrapper.unmount()
+  })
+
+  it('prevents parallel downloads and recovers after an install error', async () => {
+    vi.stubGlobal('confirm', () => true)
+    plugin.check.mockResolvedValue({ current: '1.0', latest: '1.1' })
+    plugin.install.mockRejectedValue(new Error('安装包签名与当前应用不一致'))
+    await Promise.all([checkAppUpdate(), checkAppUpdate()])
+    expect(plugin.install).toHaveBeenCalledTimes(1)
+    expect(toasts[0].text).toContain('签名')
+    expect(appUpdateStatus.value).toBe('idle')
+  })
 })
 
 describe('native transport', () => {

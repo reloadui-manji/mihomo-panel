@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { version as packageVersion } from '../package.json'
 import { activeBackend, activeIndex, backends, selectBackend } from './api/backend'
+import { appUpdateStatus, watchAppUpdates } from './composables/appUpdate'
 import { coreVersion, watchCoreVersion } from './composables/coreVersion'
 import { startLogs } from './composables/logs'
 import { toasts } from './composables/toast'
@@ -24,6 +25,7 @@ const links = [
 const backendRevision = ref(0)
 watch(activeBackend, () => backendRevision.value++, { deep: true })
 watchCoreVersion()
+watchAppUpdates()
 // mihomo keeps no log history, so collect from the start.
 startLogs()
 
@@ -86,6 +88,7 @@ const statusText = computed(() => (coreVersion.value ? `mihomo ${coreVersion.val
       <RouterView :key="backendRevision" />
     </main>
     <div class="toasts" aria-live="polite">
+      <div v-if="appUpdateStatus === 'downloading'" class="toast">正在下载并校验应用更新…</div>
       <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div>
     </div>
   </div>

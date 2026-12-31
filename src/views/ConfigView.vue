@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api, type Configs, type LogLevel, type Mode, type UpgradeChannel } from '../api/mihomo'
+import { isNativeApp } from '../api/native'
+import { appUpdateStatus, checkAppUpdate } from '../composables/appUpdate'
 import { coreVersion, setCoreVersion } from '../composables/coreVersion'
 import { normalizeTestTimeout, resetSettings, settings } from '../composables/settings'
 import { useBackendTask } from '../composables/useBackendTask'
@@ -321,6 +323,15 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
     <section class="card">
       <h2>面板设置</h2>
       <div class="rows">
+        <div v-if="isNativeApp()" class="row">
+          <label class="inline">
+            <input v-model="settings.autoCheckAppUpdate" type="checkbox" />
+            自动检查安卓应用更新
+          </label>
+          <button :disabled="appUpdateStatus !== 'idle'" @click="checkAppUpdate()">
+            {{ appUpdateStatus === 'checking' ? '检查中…' : appUpdateStatus === 'downloading' ? '下载中…' : '检查应用更新' }}
+          </button>
+        </div>
         <label class="row">
           <span>测速地址</span>
           <input v-model.trim="settings.testUrl" class="wide" />

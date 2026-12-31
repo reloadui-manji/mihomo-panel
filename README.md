@@ -80,11 +80,11 @@ external-ui-url: https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.zip 
   openssl x509 -in 证书.pem -noout -fingerprint -sha256
   ```
 
-**下载**：每次推送到 main，Pages 工作流都会打包 APK 并发布到
-`https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.apk`，在手机浏览器里打开即可下载安装。
+**首次安装**：在手机浏览器中[下载 APK](https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.apk)。如果还在用 v0.1.0.20 或更早的临时签名版本，请先在「添加 / 管理」里导出后端，卸载旧版，安装新版后导入。导出文件包含密钥，请妥善保管。
 
-**签名**：没有配置签名密钥时发布的是调试版，每次构建的签名都不同，更新前要先卸载旧版（可先导出后端）。
-想让新版直接覆盖安装，在仓库「Settings > Secrets and variables > Actions」里添加：
+**自动更新**：安卓应用启动时自动检查新版本，运行期间距上次成功检查满 6 小时后，回到前台会再次检查。可在「配置 → 面板设置」关闭自动检查或点「检查应用更新」。确认更新后，首次安装可能需要在系统设置里允许本应用安装未知应用。返回面板后会下载 APK，校验 SHA-256、包名、版本和签名，再由系统提示确认安装。更新保留已保存的后端和设置。
+
+**发布签名**：Pages 工作流使用固定签名发布 APK 和 `app-update.json`。请备份密钥和密码，后续版本需沿用同一签名。签名缺失或构建失败时，本次部署中止，线上保留上一版。维护者需在仓库「Settings > Secrets and variables > Actions」里添加下列密钥。
 
 | Secret | 内容 |
 | --- | --- |
@@ -110,7 +110,7 @@ cd android && ./gradlew :app:testDebugUnitTest assembleDebug
 仓库里有三个 GitHub Actions 流程：
 
 - **CI**（`.github/workflows/ci.yml`）：推送到 main 或提交 PR 时运行前端测试、构建和 Android 单元测试。
-- **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 main 时构建并发布到 Pages，同时发布 `mihomo-panel.zip` 给 `external-ui-url` 使用。
+- **GitHub Pages**（`.github/workflows/pages.yml`）：推送到 main 时构建并发布到 Pages，同时发布 `mihomo-panel.zip` 给 `external-ui-url` 使用，以及安卓应用和更新清单。应用使用工作流运行编号作为 `versionCode`，从本站读取更新清单，无需配置 mihomo 后端。
   第一次使用前，到仓库 Settings > Pages，把 Source 设为 “GitHub Actions”。
   免费账号的 Pages 需要公开仓库，仓库是私有时这个流程会自动跳过。
 - **Release**（`.github/workflows/release.yml`）：推送 `v` 开头的标签或在网页上发布 Release 时，把构建好的 `dist/` 打包成

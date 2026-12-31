@@ -23,8 +23,7 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // Release builds are signed with the key in ANDROID_KEYSTORE_FILE (see
-    // README); CI falls back to a debug build when no key is configured.
+    // Updates must be signed with the same release key as the installed app.
     def keystoreFile = System.getenv('ANDROID_KEYSTORE_FILE')
     signingConfigs {
         if (keystoreFile) {

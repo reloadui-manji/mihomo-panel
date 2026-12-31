@@ -40,16 +40,14 @@ jobs:
       # always fetch the newest panel from Pages.
       - name: Package dist for external-ui-url
         run: cd dist && zip -qr ../mihomo-panel.zip .
-      # Android app, published next to the panel as mihomo-panel.apk. Signed
-      # with the ANDROID_KEYSTORE_* secrets when they are set (so updates
-      # install over the old app); otherwise a debug build. A failure here
-      # does not stop the web deploy.
+      # Publish the signed APK and its manifest together. A debug build with a
+      # fresh signing key could not update users' existing installations.
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - name: Build Android app
-        continue-on-error: true
+      - run: npx cap sync android
+      - name: Build signed Android update
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -57,18 +55,18 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION_CODE: ${{ github.run_number }}
         run: |
-          npx cap sync android
+          : "${KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
           cd android
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-            ./gradlew --no-daemon :app:testDebugUnitTest assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk ../dist/mihomo-panel.apk
-          else
-            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret; publishing a debug build. Each build is signed with a new key, so updating needs uninstalling first."
-            ./gradlew --no-daemon :app:testDebugUnitTest assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk ../dist/mihomo-panel.apk
-          fi
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+          ./gradlew --no-daemon :app:testDebugUnitTest assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../dist/mihomo-panel.apk
+          cd ../dist
+          sha="$(sha256sum mihomo-panel.apk | cut -d' ' -f1)"
+          printf '{"versionCode":%s,"versionName":"%s","sha256":"%s"}\n' \
+            "$VERSION_CODE" "$VERSION_NAME" "$sha" > app-update.json
       - run: mv mihomo-panel.zip dist/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
