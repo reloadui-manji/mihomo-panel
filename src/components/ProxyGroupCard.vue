@@ -149,7 +149,7 @@ const TYPE_LABELS: Record<string, string> = {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: 8px;
+  border-radius: calc(var(--radius) - 2px);
 }
 
 .now button,
@@ -191,7 +191,7 @@ const TYPE_LABELS: Record<string, string> = {
   padding: 8px 10px;
   background: var(--surface-2);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: calc(var(--radius) - 2px);
 }
 
 .node.selectable:hover {

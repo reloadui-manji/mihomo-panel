@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Connection } from '../api/mihomo'
+import worldSvg from '../assets/world.svg?raw'
 import { destinationRegion, type Region } from '../geoip'
+
+const worldPath = (name: string) =>
+  worldSvg.match(new RegExp(`<path class="${name}"[^>]*\\bd="([^"]+)"`))?.[1] ?? ''
+const WORLD_GRID = worldPath('grid')
+const WORLD_LAND = worldPath('land')
 
 const props = defineProps<{ connections: Connection[] }>()
 const selected = ref('')
@@ -46,6 +52,8 @@ function arc(x: number, y: number) {
     <div class="map-body">
       <div class="plot">
         <svg viewBox="0 0 960 440" role="img" aria-label="来源设备到目标 IP 所在国家和地区的连线">
+          <path class="map-grid" stroke-width=".8" :d="WORLD_GRID" />
+          <path class="map-land" stroke-linejoin="round" :d="WORLD_LAND" />
           <path
             v-for="p in destinations.places"
             :key="p.code"
@@ -154,12 +162,21 @@ details[open] summary svg {
   max-width: 880px;
   margin: auto;
   position: relative;
-  background: url('../assets/world.svg') center / contain no-repeat;
 }
 
 .plot > svg {
   display: block;
   width: 100%;
+}
+
+.map-grid {
+  fill: none;
+  stroke: var(--map-grid);
+}
+
+.map-land {
+  fill: var(--map-land);
+  stroke: var(--map-stroke);
 }
 
 .route {
@@ -198,7 +215,7 @@ details[open] summary svg {
   padding: 3px 8px;
   white-space: nowrap;
   background: var(--accent);
-  color: var(--surface);
+  color: var(--on-accent);
 }
 
 .origin {
@@ -207,6 +224,7 @@ details[open] summary svg {
   transform: translate(-50%, -50%);
   margin-top: 0;
   background: var(--text);
+  color: var(--surface);
 }
 
 .ranking {

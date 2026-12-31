@@ -1,4 +1,5 @@
 import { reactive, watch } from 'vue'
+import { applyTheme, normalizeTheme, type ThemeId } from '../themes'
 
 const STORAGE_KEY = 'mihomo-panel:settings'
 
@@ -10,6 +11,8 @@ export interface PanelSettings {
   /** Hide proxy groups marked `hidden: true` in the config. */
   hideHiddenGroups: boolean
   autoCheckAppUpdate: boolean
+  /** Visual color theme (`system` follows prefers-color-scheme). */
+  theme: ThemeId
 }
 
 const defaults: PanelSettings = {
@@ -17,6 +20,7 @@ const defaults: PanelSettings = {
   testTimeout: 5000,
   hideHiddenGroups: true,
   autoCheckAppUpdate: true,
+  theme: 'system',
 }
 
 export function normalizeTestTimeout(value: number): number {
@@ -29,6 +33,7 @@ function load(): PanelSettings {
     if (raw) {
       const saved = { ...defaults, ...(JSON.parse(raw) as Partial<PanelSettings>) }
       saved.testTimeout = normalizeTestTimeout(saved.testTimeout)
+      saved.theme = normalizeTheme(saved.theme)
       return saved
     }
   } catch {
@@ -38,6 +43,10 @@ function load(): PanelSettings {
 }
 
 export const settings = reactive<PanelSettings>(load())
+
+applyTheme(settings.theme)
+
+watch(() => settings.theme, applyTheme, { flush: 'sync' })
 
 watch(settings, (value) => localStorage.setItem(STORAGE_KEY, JSON.stringify(value)), { deep: true })
 

@@ -5,6 +5,7 @@ import { isNativeApp } from '../api/native'
 import { appUpdateStatus, checkAppUpdate } from '../composables/appUpdate'
 import { coreVersion, setCoreVersion } from '../composables/coreVersion'
 import { normalizeTestTimeout, resetSettings, settings } from '../composables/settings'
+import ThemeSwatches from '../components/ThemeSwatches.vue'
 import { useBackendTask } from '../composables/useBackendTask'
 import { attempt, toast } from '../composables/toast'
 import { ApiError } from '../api/client'
@@ -323,6 +324,10 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
     <section class="card">
       <h2>面板设置</h2>
       <div class="rows">
+        <div class="row theme-row">
+          <span>外观主题</span>
+          <ThemeSwatches />
+        </div>
         <div v-if="isNativeApp()" class="row">
           <label class="inline">
             <input v-model="settings.autoCheckAppUpdate" type="checkbox" />
@@ -375,6 +380,11 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
 
 .row:last-child {
   border-bottom: none;
+}
+
+.theme-row {
+  flex-direction: column;
+  align-items: stretch;
 }
 
 .inline {
