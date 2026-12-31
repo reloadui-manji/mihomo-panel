@@ -118,7 +118,8 @@ describe('running config', () => {
     const calls = mockFetch(() => ({ body: config }))
     const wrapper = mount(ConfigView)
     await flushPromises()
-    const [port, timeout] = wrapper.findAll('input[type=number]')
+    const port = wrapper.get('input[aria-label="混合端口"]')
+    const timeout = wrapper.get('input[step="500"]')
     const apply = wrapper.get('.inline button')
     for (const value of ['', '-1', '1.5', '65536']) {
       await port.setValue(value)
@@ -133,6 +134,61 @@ describe('running config', () => {
     await timeout.setValue('')
     expect(settings.testTimeout).toBe(5000)
     expect(JSON.parse(localStorage.getItem('mihomo-panel:settings')!).testTimeout).toBe(5000)
+  })
+
+  it('edits HTTP, SOCKS, Redir and TProxy ports, sending only changed values', async () => {
+    const state = { ...config, 'socks-port': 7891 }
+    const calls = mockFetch(({ method, body }) => {
+      if (method === 'PATCH') Object.assign(state, body)
+      return { body: { ...state } }
+    })
+    const wrapper = mount(ConfigView)
+    await flushPromises()
+    const http = wrapper.get('input[aria-label="HTTP 端口"]')
+    const socks = wrapper.get('input[aria-label="SOCKS 端口"]')
+    const redir = wrapper.get('input[aria-label="Redir 端口"]')
+    const tproxy = wrapper.get('input[aria-label="TProxy 端口"]')
+    const apply = wrapper.get('.other-ports button')
+
+    expect((http.element as HTMLInputElement).value).toBe('0')
+    expect((socks.element as HTMLInputElement).value).toBe('7891')
+    expect((redir.element as HTMLInputElement).value).toBe('0')
+    expect((tproxy.element as HTMLInputElement).value).toBe('0')
+    expect(apply.element.hasAttribute('disabled')).toBe(true)
+
+    await socks.setValue('7892')
+    expect(apply.element.hasAttribute('disabled')).toBe(false)
+    for (const value of ['', '-1', '1.5', '65536']) {
+      await http.setValue(value)
+      expect(http.attributes('aria-invalid')).toBe('true')
+      expect(apply.element.hasAttribute('disabled')).toBe(true)
+    }
+    await http.setValue('7890')
+    await redir.setValue('7893')
+    await tproxy.setValue('7894')
+    await apply.trigger('click')
+    await flushPromises()
+
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
+      { port: 7890, 'socks-port': 7892, 'redir-port': 7893, 'tproxy-port': 7894 },
+    ])
+    expect(apply.element.hasAttribute('disabled')).toBe(true)
+
+    await socks.setValue('0')
+    await apply.trigger('click')
+    await flushPromises()
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body).at(-1)).toEqual({ 'socks-port': 0 })
+  })
+
+  it('restores other ports from the core when PATCH fails', async () => {
+    mockFetch(({ method }) => (method === 'PATCH' ? { status: 400 } : { body: { ...config, 'socks-port': 7891 } }))
+    const wrapper = mount(ConfigView)
+    await flushPromises()
+    const socks = wrapper.get('input[aria-label="SOCKS 端口"]')
+    await socks.setValue('7999')
+    await wrapper.get('.other-ports button').trigger('click')
+    await flushPromises()
+    expect((socks.element as HTMLInputElement).value).toBe('7891')
   })
 
   it('rolls rejected toggles and log levels back to the loaded values', async () => {

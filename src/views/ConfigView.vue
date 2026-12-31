@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { api, type Configs, type LogLevel, type Mode, type UpgradeChannel } from '../api/mihomo'
 import { coreVersion, setCoreVersion } from '../composables/coreVersion'
 import { normalizeTestTimeout, resetSettings, settings } from '../composables/settings'
@@ -11,11 +11,37 @@ const task = useBackendTask()
 const config = ref<Configs | null>(null)
 const loadFailed = ref(false)
 const busy = ref('')
-const mixedPort = ref<number | ''>('')
-const validPort = computed(() => {
-  const port = mixedPort.value
-  return port !== '' && Number.isInteger(port) && port >= 0 && port <= 65535
+const otherPorts = [
+  { key: 'port', label: 'HTTP' },
+  { key: 'socks-port', label: 'SOCKS' },
+  { key: 'redir-port', label: 'Redir' },
+  { key: 'tproxy-port', label: 'TProxy' },
+] as const
+const portKeys = ['mixed-port', ...otherPorts.map((p) => p.key)] as const
+type PortKey = (typeof portKeys)[number]
+
+const ports = reactive<Record<PortKey, number | ''>>({
+  'mixed-port': '',
+  port: '',
+  'socks-port': '',
+  'redir-port': '',
+  'tproxy-port': '',
 })
+
+const validPort = (port: number | ''): port is number =>
+  port !== '' && Number.isInteger(port) && port >= 0 && port <= 65535
+
+const otherPortsValid = computed(() => otherPorts.every((p) => validPort(ports[p.key])))
+const otherPortChanges = computed(() => {
+  const changes: Partial<Record<PortKey, number>> = {}
+  if (!config.value) return changes
+  for (const { key } of otherPorts) {
+    const port = ports[key]
+    if (validPort(port) && port !== (config.value[key] ?? 0)) changes[key] = port
+  }
+  return changes
+})
+const otherPortsChanged = computed(() => Object.keys(otherPortChanges.value).length > 0)
 
 function saveTimeout(event: Event) {
   const input = event.target as HTMLInputElement
@@ -27,7 +53,7 @@ async function load() {
   loadFailed.value = false
   try {
     config.value = await api.configs()
-    mixedPort.value = config.value['mixed-port'] ?? 0
+    for (const key of portKeys) ports[key] = config.value[key] ?? 0
   } catch (error) {
     if (!task.current()) return
     loadFailed.value = true
@@ -157,7 +183,7 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
 
     <section class="card">
       <h2>运行中的设置</h2>
-      <p class="muted note">这里的修改直接作用于正在运行的 mihomo，不会写回配置文件，重载或重启后恢复为文件里的值。</p>
+      <p class="muted note">这里的修改直接作用于正在运行的 mihomo，不会写回配置文件，重载或重启后恢复为文件里的值；端口填 0 表示关闭。</p>
       <div v-if="config" class="rows">
         <div class="row">
           <span>代理模式</span>
@@ -185,19 +211,19 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
           <span>混合端口（mixed-port）</span>
           <span class="inline">
             <input
-              v-model.number="mixedPort"
+              v-model.number="ports['mixed-port']"
               type="number" min="0" max="65535" required class="port"
-              aria-label="混合端口" :aria-invalid="!validPort"
+              aria-label="混合端口" :aria-invalid="!validPort(ports['mixed-port'])"
             />
             <button
               class="small"
-              :disabled="!validPort || mixedPort === (config['mixed-port'] ?? 0)"
-              @click="patch({ 'mixed-port': mixedPort })"
+              :disabled="!validPort(ports['mixed-port']) || ports['mixed-port'] === (config['mixed-port'] ?? 0)"
+              @click="patch({ 'mixed-port': ports['mixed-port'] })"
             >
               应用
             </button>
           </span>
-          <span v-if="!validPort" role="alert">请输入 0 到 65535 之间的整数</span>
+          <span v-if="!validPort(ports['mixed-port'])" class="error" role="alert">请输入 0 到 65535 之间的整数</span>
         </div>
         <label class="row">
           <span>允许局域网连接（allow-lan）</span>
@@ -215,12 +241,26 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
             @change="patch({ tun: { enable: !config.tun?.enable } }, $event)"
           />
         </label>
-        <div class="row muted">
+        <div class="row">
           <span>其他端口</span>
-          <span>
-            HTTP {{ config.port || '—' }} · SOCKS {{ config['socks-port'] || '—' }} · Redir
-            {{ config['redir-port'] || '—' }} · TProxy {{ config['tproxy-port'] || '—' }}
-          </span>
+          <div class="other-ports">
+            <label v-for="p in otherPorts" :key="p.key" class="port-field">
+              <span>{{ p.label }}</span>
+              <input
+                v-model.number="ports[p.key]"
+                type="number" min="0" max="65535" required class="port"
+                :aria-label="`${p.label} 端口`" :aria-invalid="!validPort(ports[p.key])"
+              />
+            </label>
+            <button
+              class="small"
+              :disabled="!otherPortsValid || !otherPortsChanged"
+              @click="patch(otherPortChanges)"
+            >
+              应用
+            </button>
+          </div>
+          <span v-if="!otherPortsValid" class="error" role="alert">请输入 0 到 65535 之间的整数</span>
         </div>
       </div>
       <p v-else-if="loadFailed" class="empty">配置加载失败 <button @click="load">重试</button></p>
@@ -336,11 +376,63 @@ const logLevels: LogLevel[] = ['debug', 'info', 'warning', 'error', 'silent']
   width: 110px;
 }
 
+.other-ports {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.port-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.port-field span {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.port-field .port {
+  width: 88px;
+}
+
+.error {
+  width: 100%;
+  color: var(--bad);
+  font-size: 12px;
+}
+
 .wide {
   width: min(360px, 100%);
 }
 
 .actions {
   margin-top: 12px;
+}
+
+@media (max-width: 640px) {
+  .other-ports {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+
+  .port-field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .port-field .port {
+    width: 100%;
+  }
+
+  .other-ports button {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
 }
 </style>
