@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   activeBackend,
@@ -12,7 +12,7 @@ import {
   saveBackend,
   selectBackend,
 } from '../api/backend'
-import { ApiCertificateError } from '../api/client'
+import { ApiCertificateError, mayNeedBrowserCertTrust } from '../api/client'
 import { api } from '../api/mihomo'
 import { isNativeApp, saveNativeText } from '../api/native'
 import { toast } from '../composables/toast'
@@ -22,6 +22,9 @@ const url = ref(activeBackend.value?.url ?? defaultBackendUrl())
 const secret = ref(activeBackend.value?.secret ?? '')
 const checking = ref(false)
 const error = ref('')
+const certHelpUrl = ref('')
+
+watch(url, () => (certHelpUrl.value = ''))
 
 const nativeApp = isNativeApp()
 const APK_URL = 'https://reloadui-manji.github.io/mihomo-panel/mihomo-panel.apk'
@@ -38,9 +41,11 @@ function confirmCertificate(error: ApiCertificateError): boolean {
 
 async function connect() {
   error.value = ''
+  certHelpUrl.value = ''
   checking.value = true
+  let normalized = ''
   try {
-    const normalized = normalizeUrl(url.value)
+    normalized = normalizeUrl(url.value)
     const known = backends.value.find((b) => b.url === normalized)
     const backend = { url: normalized, secret: secret.value.trim(), fingerprint: known?.fingerprint }
     let version: string
@@ -60,6 +65,7 @@ async function connect() {
     await router.push('/')
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
+    if (normalized && mayNeedBrowserCertTrust(normalized, e)) certHelpUrl.value = normalized
   } finally {
     checking.value = false
   }
@@ -121,6 +127,15 @@ function use(index: number) {
         <input v-model="secret" type="password" autocomplete="off" />
       </label>
       <p v-if="error" class="error">{{ error }}</p>
+      <div v-if="certHelpUrl" class="cert-help" role="alert">
+        <p>
+          若控制器使用自签名证书或内网 IP（如 <code>{{ certHelpUrl }}</code>），浏览器会因证书不受信任而拦截请求。
+          请先在新标签页打开该地址并在安全提示中选择继续访问以信任证书，再返回点击「连接」。
+        </p>
+        <div class="toolbar">
+          <a class="button" :href="certHelpUrl" target="_blank" rel="noopener noreferrer">在新标签页打开并信任证书</a>
+        </div>
+      </div>
       <div class="toolbar">
         <button class="primary" type="submit" :disabled="checking">{{ checking ? '连接中…' : '连接' }}</button>
       </div>
@@ -186,6 +201,26 @@ label {
 .error {
   color: var(--bad);
   margin: 0;
+}
+
+.cert-help {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: calc(var(--radius) - 2px);
+  border: 1px solid var(--ok);
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.cert-help p {
+  margin: 0;
+  color: var(--text);
+}
+
+.cert-help code {
+  word-break: break-all;
 }
 
 .hint {

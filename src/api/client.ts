@@ -24,6 +24,14 @@ export class ApiCertificateError extends ApiError {
   }
 }
 
+/**
+ * Browsers hide why a cross-origin fetch failed; when a web session gets no
+ * HTTP response from an HTTPS controller, an untrusted certificate is usually why.
+ */
+export function mayNeedBrowserCertTrust(url: string, error: unknown): boolean {
+  return !isNativeApp() && /^https:\/\//i.test(url) && error instanceof ApiError && error.status === 0
+}
+
 type Query = Record<string, string | number | boolean | undefined>
 
 function buildUrl(base: string, path: string, query?: Query): string {

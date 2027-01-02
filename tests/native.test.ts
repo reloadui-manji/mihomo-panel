@@ -247,4 +247,15 @@ describe('SetupView in the app', () => {
     expect(wrapper.text()).toContain('没有确认证书')
     wrapper.unmount()
   })
+
+  it('does not show the browser new-tab certificate hint inside the Android app', async () => {
+    plugin.request.mockRejectedValueOnce(new Error('network error'))
+
+    const wrapper = await mountSetup()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('.cert-help').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

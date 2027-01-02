@@ -5,10 +5,10 @@ import { version as packageVersion } from '../package.json'
 import { activeBackend, activeIndex, backends, selectBackend } from './api/backend'
 import ThemeSwatches from './components/ThemeSwatches.vue'
 import { appUpdateStatus, watchAppUpdates } from './composables/appUpdate'
-import { coreVersion, watchCoreVersion } from './composables/coreVersion'
+import { browserCertHintUrl, checkCoreVersion, coreVersion, watchCoreVersion } from './composables/coreVersion'
 import { startLogs } from './composables/logs'
 import { settings } from './composables/settings'
-import { toasts } from './composables/toast'
+import { toast, toasts } from './composables/toast'
 import { themeById } from './themes'
 
 const route = useRoute()
@@ -27,10 +27,35 @@ const links = [
 // Remount views when credentials change without putting secrets in a Vue key.
 const backendRevision = ref(0)
 watch(activeBackend, () => backendRevision.value++, { deep: true })
-watchCoreVersion()
+watchCoreVersion(() => {
+  if (route.name !== 'setup') backendRevision.value++
+})
 watchAppUpdates()
 // mihomo keeps no log history, so collect from the start.
 startLogs()
+
+const retrying = ref(false)
+async function retryConnection() {
+  if (retrying.value) return
+  const target = browserCertHintUrl.value
+  if (!target) return
+  retrying.value = true
+  try {
+    const ok = await checkCoreVersion()
+    if (activeBackend.value?.url !== target) return
+    if (ok) {
+      backendRevision.value++
+      toast(`已连接 mihomo ${coreVersion.value}`)
+    } else if (browserCertHintUrl.value) {
+      toast(`仍无法连接到 ${target}，请确认已在浏览器中信任证书`, 'error')
+    } else {
+      // TLS succeeded, but mihomo rejected the request (e.g. 401 secret mismatch).
+      backendRevision.value++
+    }
+  } finally {
+    retrying.value = false
+  }
+}
 
 function label(url: string): string {
   return url.replace(/^https?:\/\//, '')
@@ -143,6 +168,20 @@ onBeforeUnmount(() => {
       </div>
     </aside>
     <main class="content">
+      <section v-if="browserCertHintUrl && route.name !== 'setup'" class="card cert-banner" role="alert">
+        <p>
+          无法连接到 <code>{{ browserCertHintUrl }}</code>。若控制器使用自签名证书或内网 IP，浏览器会因证书不受信任而拦截连接，导致页面一直停留在「正在连接…」。
+          请先在新标签页打开该地址并在安全提示中选择继续访问，再返回重试。
+        </p>
+        <div class="toolbar">
+          <a class="button primary" :href="browserCertHintUrl" target="_blank" rel="noopener noreferrer">
+            在新标签页打开并信任证书
+          </a>
+          <button type="button" :disabled="retrying" @click="retryConnection">
+            {{ retrying ? '重连中…' : '已信任，重新连接' }}
+          </button>
+        </div>
+      </section>
       <RouterView :key="backendRevision" />
     </main>
     <div class="toasts" aria-live="polite">
@@ -204,6 +243,23 @@ onBeforeUnmount(() => {
   padding: 10px;
   z-index: 20;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.cert-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+  border-color: var(--ok);
+}
+
+.cert-banner p {
+  margin: 0;
+  color: var(--text);
+}
+
+.cert-banner code {
+  word-break: break-all;
 }
 
 @media (max-width: 760px) {

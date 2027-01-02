@@ -6,6 +6,8 @@ import { version as packageVersion } from '../package.json'
 import App from '../src/App.vue'
 import { activeBackend, backends, removeBackend, saveBackend, selectBackend } from '../src/api/backend'
 import { stopLogs } from '../src/composables/logs'
+import { toasts } from '../src/composables/toast'
+import SetupView from '../src/views/SetupView.vue'
 import { FakeSocket, installFakeSocket, mockFetch } from './helpers'
 
 enableAutoUnmount(afterEach)
@@ -24,6 +26,7 @@ function makeRouter() {
 
 beforeEach(() => {
   while (backends.value.length) removeBackend(0)
+  toasts.splice(0)
   installFakeSocket()
   saveBackend({ url: 'http://10.0.0.1:9090', secret: '' })
   saveBackend({ url: 'http://10.0.0.2:9090', secret: '' })
@@ -127,5 +130,169 @@ describe('sidebar backend switcher', () => {
     await wrapper.findAll('.backends button.backend')[1].trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.name).toBe('overview')
+  })
+})
+
+describe('browser HTTPS certificate trust flow', () => {
+  class BlockedSocket {
+    onopen: (() => void) | null = null
+    onmessage: ((e: { data: string }) => void) | null = null
+    onclose: (() => void) | null = null
+    close() {}
+  }
+
+  it('shows a new-tab trust banner for unreachable HTTPS backends and recovers on retry or tab return', async () => {
+    vi.stubGlobal('WebSocket', BlockedSocket)
+    saveBackend({ url: 'https://172.21.0.1:9443', secret: '' })
+
+    let mounts = 0
+    const CountingPage = defineComponent({
+      setup() {
+        mounts++
+        return () => h('div', `page-${mounts}`)
+      },
+    })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'overview', component: CountingPage },
+        { path: '/setup', name: 'setup', component: SetupView },
+      ],
+    })
+    await router.push('/')
+
+    let trusted = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        if (!trusted) throw new TypeError('Failed to fetch')
+        return Response.json({ version: 'v1.20.0' })
+      }),
+    )
+
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+
+    const link = wrapper.get('.cert-banner a')
+    expect(link.attributes('href')).toBe('https://172.21.0.1:9443')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    expect(mounts).toBe(1)
+
+    // Hidden on /setup because SetupView renders its own inline guidance.
+    await router.push('/setup')
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(false)
+
+    await router.push('/')
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(true)
+
+    // Retrying while still untrusted keeps the banner and gives feedback.
+    await wrapper.get('.cert-banner button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(true)
+    expect(toasts.at(-1)?.text).toContain('仍无法连接到 https://172.21.0.1:9443')
+
+    // Trusting the certificate and clicking retry clears the banner and remounts the page.
+    trusted = true
+    const beforeRetry = mounts
+    await wrapper.get('.cert-banner button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(false)
+    expect(wrapper.get('.backend.active').text()).toContain('mihomo v1.20.0')
+    expect(mounts).toBe(beforeRetry + 1)
+  })
+
+  it('automatically recovers when returning to the tab after trusting the certificate', async () => {
+    vi.stubGlobal('WebSocket', BlockedSocket)
+    saveBackend({ url: 'https://172.21.0.1:9443', secret: '' })
+
+    let mounts = 0
+    const CountingPage = defineComponent({
+      setup() {
+        mounts++
+        return () => h('div', `page-${mounts}`)
+      },
+    })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'overview', component: CountingPage },
+        { path: '/setup', name: 'setup', component: Page },
+      ],
+    })
+    await router.push('/')
+
+    let trusted = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        if (!trusted) throw new TypeError('Failed to fetch')
+        return Response.json({ version: 'v1.20.1' })
+      }),
+    )
+
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(true)
+
+    trusted = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(false)
+    expect(wrapper.get('.backend.active').text()).toContain('mihomo v1.20.1')
+    expect(mounts).toBe(2)
+  })
+
+  it('does not show the HTTPS certificate banner for HTTP errors or plain HTTP backends', async () => {
+    vi.stubGlobal('WebSocket', BlockedSocket)
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    const router = makeRouter()
+    await router.push('/')
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(false)
+
+    saveBackend({ url: 'https://172.21.0.1:9443', secret: 'wrong' })
+    mockFetch(() => ({ status: 401, body: {} }))
+    await flushPromises()
+    expect(wrapper.find('.cert-banner').exists()).toBe(false)
+  })
+
+  it('shows and clears the browser certificate hint in SetupView', async () => {
+    while (backends.value.length) removeBackend(0)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: Page },
+        { path: '/setup', component: SetupView },
+      ],
+    })
+    await router.push('/setup')
+    const wrapper = mount(SetupView, { global: { plugins: [router] } })
+
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    await wrapper.find('input').setValue('https://172.21.0.1:9443/')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    const link = wrapper.get('.cert-help a')
+    expect(link.attributes('href')).toBe('https://172.21.0.1:9443')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+
+    await wrapper.find('input').setValue('http://172.21.0.1:9090')
+    expect(wrapper.find('.cert-help').exists()).toBe(false)
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.cert-help').exists()).toBe(false)
+
+    mockFetch(() => ({ status: 401, body: {} }))
+    await wrapper.find('input').setValue('https://172.21.0.1:9443')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.cert-help').exists()).toBe(false)
   })
 })

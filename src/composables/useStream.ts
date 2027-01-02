@@ -2,6 +2,7 @@ import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { activeBackend } from '../api/backend'
 import { ApiCertificateError, openStream } from '../api/client'
 import { CertificateError, type StreamSocket } from '../api/native'
+import { browserCertHintUrl, recheckCertHint } from './coreVersion'
 import { toast, toasts } from './toast'
 
 export type StreamStatus = 'connecting' | 'open' | 'closed' | 'certificate'
@@ -53,6 +54,7 @@ export function useStream<T>(
     ws.onopen = () => {
       attempt = 0
       status.value = 'open'
+      if (browserCertHintUrl.value === backend.url) void recheckCertHint(backend.url)
     }
     ws.onmessage = (event) => {
       try {
